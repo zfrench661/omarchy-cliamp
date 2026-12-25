@@ -82,11 +82,26 @@ BarWidget {
     }
     return null
   }
+  readonly property var cliampPlayer: {
+    var list = root.players
+    if (!list || list.length === 0) return null
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i]
+      if (!p) continue
+      var id = String(p.dbusName || p.identity || p.desktopEntry || "").toLowerCase()
+      if (id.indexOf("cliamp") !== -1) return p
+    }
+    return null
+  }
+  readonly property var popupPlayer: cliampPlayer !== null ? cliampPlayer : activePlayer
   readonly property bool hasMedia: activePlayer !== null && !!(activePlayer.trackTitle || activePlayer.trackArtist)
   readonly property bool isPlaying: activePlayer !== null && activePlayer.playbackState === MprisPlaybackState.Playing
   readonly property string trackTitle: activePlayer ? String(activePlayer.trackTitle || "") : ""
   readonly property string trackArtist: activePlayer ? String(activePlayer.trackArtist || "") : ""
+  readonly property string trackAlbum: activePlayer ? String(activePlayer.trackAlbum || "") : ""
+  readonly property string trackArtUrl: activePlayer ? String(activePlayer.trackArtUrl || "") : ""
   readonly property string displayTrack: trackTitle + (trackArtist ? "  ·  " + trackArtist : "")
+  readonly property bool showBarArt: root.setting("showBarArt", true) !== false
 
   function requestEqPaint() {
     if (root.vertical) verticalRainCanvas.requestPaint()
@@ -349,6 +364,44 @@ BarWidget {
       }
     }
 
+    // Compact rounded album art thumbnail in the bar (hidden cleanly when unavailable or disabled)
+    Item {
+      id: barArtSlot
+      readonly property int artSize: Math.max(Commons.Style.space(16), root.barSize - Commons.Style.space(6))
+      visible: root.showBarArt && barArt.ready
+      width: artSize
+      height: artSize
+      anchors.verticalCenter: parent.verticalCenter
+
+      AlbumArt {
+        id: barArt
+        width: barArtSlot.artSize
+        height: barArtSlot.artSize
+        artUrl: root.trackArtUrl
+        activeLoad: root.barVisibleOnScreen && root.showBarArt && !root.vertical
+        cornerRadius: Math.min(Commons.Style.space(5), Math.round(barArtSlot.artSize * 0.24))
+        showFallback: false
+        borderWidth: 1
+        borderColor: root.isPlaying
+          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+          : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.22)
+        cacheImage: false
+      }
+
+      MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onClicked: function(mouse) {
+          if (mouse.button === Qt.RightButton) root.openFullTui()
+          else root.togglePopup()
+        }
+        onEntered: if (root.bar) root.bar.showTooltip(root, root.hasMedia ? root.safeTip(root.displayTrack) : strings.t("tooltip.openPopup"))
+        onExited: if (root.bar) root.bar.hideTooltip(root)
+      }
+    }
+
     // Clickable Now Playing track title + artist (opens Cliamp switcher popup)
     Item {
       id: scrollClip
@@ -492,8 +545,10 @@ BarWidget {
     owner: root
     strings: strings
     open: root.popupOpen
-    mprisTitle: root.trackTitle
-    mprisArtist: root.trackArtist
-    mprisPlaying: root.isPlaying
+    mprisTitle: root.popupPlayer ? String(root.popupPlayer.trackTitle || "") : ""
+    mprisArtist: root.popupPlayer ? String(root.popupPlayer.trackArtist || "") : ""
+    mprisAlbum: root.popupPlayer ? String(root.popupPlayer.trackAlbum || "") : ""
+    mprisArtUrl: root.popupPlayer ? String(root.popupPlayer.trackArtUrl || "") : ""
+    mprisPlaying: root.popupPlayer !== null && root.popupPlayer.playbackState === MprisPlaybackState.Playing
   }
 }

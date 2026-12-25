@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.zfrench661.cliamp",
   "name": "Cliamp Visualizer & Switcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "zfrench661",
   "license": "MIT",
   "description": "Live PipeWire rain EQ visualizer, MPRIS transport controls, and scrollable Cliamp queue & provider switcher popup for the Omarchy bar",
@@ -17,7 +17,8 @@
     "allowMultiple": false,
     "defaultSection": "left",
     "defaults": {
-      "maxTrackWidth": 280
+      "maxTrackWidth": 280,
+      "showBarArt": true
     },
     "schema": [
       {
@@ -28,6 +29,13 @@
         "max": 520,
         "step": 20,
         "default": 280
+      },
+      {
+        "key": "showBarArt",
+        "type": "boolean",
+        "label": "Show album art in bar",
+        "description": "Display a compact album artwork thumbnail beside the track title in the horizontal bar.",
+        "defaultValue": true
       }
     ]
   }

@@ -158,6 +158,16 @@ def clean(text, limit=110):
     return re.sub(r"\s+", " ", s).strip()[:limit]
 
 
+def clean_art_url(url):
+    s = re.sub(r"[\x00-\x1f\x7f]", "", str(url or "")).strip()
+    if not s or len(s) > 2048:
+        return ""
+    low = s.lower()
+    if low.startswith("http://") or low.startswith("https://") or low.startswith("file://"):
+        return s
+    return ""
+
+
 def fmt_dur(secs):
     try:
         n = int(float(secs or 0))
@@ -216,10 +226,14 @@ def normalize_tracks(raw_tracks):
             idx = i
         title = clean(t.get("title") or t.get("name") or os.path.basename(str(t.get("path") or "")), 100)
         artist = clean(t.get("artist") or t.get("album") or "", 70)
+        album = clean(t.get("album") or "", 80)
+        art_url = clean_art_url(t.get("album_art_url") or t.get("cover_art_url") or "")
         out.append({
             "index": int(idx),
             "title": title or f"Track {int(idx) + 1}",
             "artist": artist,
+            "album": album,
+            "artUrl": art_url,
             "duration": fmt_dur(t.get("duration") or t.get("duration_secs")),
         })
     return out
@@ -236,12 +250,14 @@ def normalize_albums(raw_albums, provider):
             continue
         year = a.get("year")
         count = a.get("track_count")
+        art_url = clean_art_url(a.get("album_art_url") or a.get("cover_art_url") or "")
         out.append({
             "id": aid[:200],
             "name": name,
             "artist": clean(a.get("artist") or "", 70),
             "year": int(year) if isinstance(year, (int, float)) and year > 0 else 0,
             "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
+            "artUrl": art_url,
             "provider": provider,
         })
     return out
@@ -298,13 +314,28 @@ def build_snapshot():
     all_queue = normalize_tracks(raw_items)
     visible_queue = [t for t in all_queue if t["index"] != hide_idx]
 
-    title = clean(track_obj.get("title") or "", 100)
-    artist = clean(track_obj.get("artist") or "", 70)
-    if not title:
+    cur_track_obj = q_meta.get("current") if isinstance(q_meta.get("current"), dict) else {}
+    title = clean(track_obj.get("title") or cur_track_obj.get("title") or "", 100)
+    artist = clean(track_obj.get("artist") or cur_track_obj.get("artist") or "", 70)
+    album = clean(track_obj.get("album") or cur_track_obj.get("album") or "", 80)
+    art_url = clean_art_url(
+        track_obj.get("album_art_url")
+        or track_obj.get("cover_art_url")
+        or cur_track_obj.get("album_art_url")
+        or cur_track_obj.get("cover_art_url")
+        or ""
+    )
+    if not title or not art_url or not album:
         for t in all_queue:
             if t["index"] == idx:
-                title = t["title"]
-                artist = t["artist"]
+                if not title:
+                    title = t["title"]
+                if not artist:
+                    artist = t["artist"]
+                if not album:
+                    album = t.get("album") or ""
+                if not art_url:
+                    art_url = t.get("artUrl") or ""
                 break
 
     available_providers = fetch_available_providers()
@@ -315,6 +346,8 @@ def build_snapshot():
         "state": clean(player.get("state") or "stopped", 20).lower(),
         "title": title,
         "artist": artist,
+        "album": album,
+        "artUrl": art_url,
         "index": idx,
         "shuffle": bool(q_meta.get("shuffle", False)),
         "repeat": clean(q_meta.get("repeat") or "off", 16).capitalize(),
@@ -380,6 +413,7 @@ def fetch_playlists(provider, refresh=False):
             "name": name,
             "provider": provider,
             "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
+            "artUrl": clean_art_url(p.get("album_art_url") or p.get("cover_art_url") or ""),
         })
     payload = {"ok": True, "provider": provider, "playlists": items}
     save_cache(f"playlists-{provider}", ttl, payload)

@@ -16,6 +16,8 @@ PopupWindow {
   // Live fallback info from MPRIS in BarWidget
   property string mprisTitle: ""
   property string mprisArtist: ""
+  property string mprisAlbum: ""
+  property string mprisArtUrl: ""
   property bool mprisPlaying: false
 
   function urlToLocalPath(url) {
@@ -39,6 +41,8 @@ PopupWindow {
   property string playState: "stopped"
   property string snapTitle: ""
   property string snapArtist: ""
+  property string snapAlbum: ""
+  property string snapArtUrl: ""
   property int currentIndex: -1
   property bool shuffleOn: false
   property string repeatMode: "Off"
@@ -411,8 +415,23 @@ PopupWindow {
   readonly property bool isPlaying: playState === "playing" || (playState === "" && mprisPlaying)
   readonly property string shownTitle: snapTitle !== "" ? snapTitle : mprisTitle
   readonly property string shownArtist: snapArtist !== "" ? snapArtist : mprisArtist
+  readonly property string shownAlbum: snapAlbum !== "" ? snapAlbum : mprisAlbum
+  readonly property string shownArtUrl: snapArtUrl !== "" ? snapArtUrl : mprisArtUrl
+  readonly property string drillAlbumArt: {
+    if (drillMode !== "album" || !drillTracks || drillTracks.length === 0) return ""
+    for (var i = 0; i < drillTracks.length; i++) {
+      if (drillTracks[i] && drillTracks[i].artUrl) return String(drillTracks[i].artUrl)
+    }
+    return ""
+  }
   readonly property bool inDrillDown: activeTab !== "queue" && drillMode !== ""
   readonly property bool showNavSubTabs: activeTab === "navidrome" && !inDrillDown
+
+  onMprisTitleChanged: {
+    if (popup.open && mprisTitle !== "" && mprisTitle !== snapTitle && !ctlProc.running) {
+      runCtl("snapshot", "snap", ["snapshot"])
+    }
+  }
 
   // Row kind currently displayed in ListView: "track" | "playlist" | "artist" | "album"
   readonly property string currentRowKind: {
@@ -511,6 +530,8 @@ PopupWindow {
     playState = String(obj.state || "stopped")
     snapTitle = String(obj.title || "")
     snapArtist = String(obj.artist || "")
+    snapAlbum = String(obj.album || "")
+    snapArtUrl = String(obj.artUrl || "")
     currentIndex = (obj.index !== undefined && obj.index !== null) ? Number(obj.index) : -1
     shuffleOn = !!obj.shuffle
     repeatMode = String(obj.repeat || "Off")
@@ -907,12 +928,12 @@ PopupWindow {
   readonly property int listDesiredHeight: {
     var n = currentListModel ? currentListModel.length : 0
     if (n === 0) return Commons.Style.space(76)
-    var rowH = currentRowKind === "track" ? Commons.Style.space(44) : Commons.Style.space(46)
+    var rowH = Commons.Style.space(46)
     return Math.min(Commons.Style.space(300), n * rowH + Commons.Style.space(4))
   }
   readonly property int targetWidth: Math.round(Math.min(Commons.Style.space(536), availableWidth))
-  readonly property int headerHeight: (inDrillDown || showNavSubTabs) ? Commons.Style.space(146) : Commons.Style.space(106)
-  readonly property int targetHeight: Math.round(Math.min(Commons.Style.space(480), availableHeight, headerHeight + listDesiredHeight + Commons.Style.space(28)))
+  readonly property int headerHeight: (inDrillDown || showNavSubTabs) ? Commons.Style.space(156) : Commons.Style.space(116)
+  readonly property int targetHeight: Math.round(Math.min(Commons.Style.space(496), availableHeight, headerHeight + listDesiredHeight + Commons.Style.space(28)))
 
   visible: open || card.opacity > 0
   color: "transparent"
@@ -1008,7 +1029,7 @@ PopupWindow {
       // 1. Now-Playing Header
       Rectangle {
         width: parent.width
-        height: Commons.Style.space(54)
+        height: Commons.Style.space(64)
         radius: Commons.Style.cornerRadius
         color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
         border.width: 1
@@ -1020,27 +1041,29 @@ PopupWindow {
           anchors.rightMargin: Commons.Style.space(10)
           spacing: Commons.Style.space(10)
 
-          Rectangle {
-            width: Commons.Style.space(34)
-            height: Commons.Style.space(34)
-            radius: width / 2
+          AlbumArt {
+            id: headerArt
+            width: Commons.Style.space(46)
+            height: Commons.Style.space(46)
             anchors.verticalCenter: parent.verticalCenter
-            color: popup.isPlaying
+            artUrl: popup.shownArtUrl
+            activeLoad: popup.visible
+            cornerRadius: Math.min(Commons.Style.cornerRadius, Commons.Style.space(8))
+            fallbackBackground: popup.isPlaying
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
               : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
-
-            Text {
-              anchors.centerIn: parent
-              textFormat: Text.PlainText
-              text: popup.isPlaying ? "\u{F075A}" : "\u{F0387}"
-              color: popup.isPlaying ? Commons.Color.accent : Commons.Color.popups.text
-              font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.subtitle
-            }
+            fallbackIcon: popup.isPlaying ? "\u{F075A}" : "\u{F0387}"
+            fallbackIconColor: popup.isPlaying ? Commons.Color.accent : Commons.Color.popups.text
+            fallbackIconSize: Commons.Style.font.subtitle + 2
+            borderWidth: 1
+            borderColor: popup.isPlaying
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.48)
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+            cacheImage: false
           }
 
           Column {
-            width: Math.max(Commons.Style.space(80), parent.width - Commons.Style.space(34) - headerControls.implicitWidth - Commons.Style.space(20))
+            width: Math.max(Commons.Style.space(80), parent.width - headerArt.width - headerControls.implicitWidth - Commons.Style.space(20))
             anchors.verticalCenter: parent.verticalCenter
             spacing: Commons.Style.space(1)
 
@@ -1061,9 +1084,19 @@ PopupWindow {
               text: popup.shownArtist !== ""
                 ? popup.shownArtist
                 : (popup.shownTitle !== "" ? popup.tr("app.name", "Cliamp") : popup.tr("status.pickPrompt", "Pick a playlist or album"))
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.62)
+              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.68)
               font.family: Commons.Style.font.family
               font.pixelSize: Commons.Style.font.bodySmall
+            }
+            Text {
+              width: parent.width
+              visible: popup.shownAlbum !== ""
+              textFormat: Text.PlainText
+              elide: Text.ElideRight
+              text: popup.shownAlbum
+              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.48)
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.caption
             }
           }
 
@@ -1863,8 +1896,29 @@ PopupWindow {
             }
           }
 
+          AlbumArt {
+            id: drillArt
+            visible: popup.drillMode === "album" && popup.drillAlbumArt !== ""
+            width: visible ? Commons.Style.space(26) : 0
+            height: Commons.Style.space(26)
+            anchors.verticalCenter: parent.verticalCenter
+            artUrl: popup.drillAlbumArt
+            activeLoad: popup.visible && visible
+            cornerRadius: Commons.Style.space(5)
+            fallbackIcon: "\u{F0025}"
+            fallbackIconColor: Commons.Color.accent
+            fallbackIconSize: Commons.Style.font.bodySmall
+            borderWidth: 1
+            borderColor: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+          }
+
           Text {
-            width: Math.max(Commons.Style.space(40), parent.width - backBtn.width - (playAllBtn.visible ? playAllBtn.width + Commons.Style.space(16) : Commons.Style.space(8)))
+            width: Math.max(
+              Commons.Style.space(40),
+              parent.width - backBtn.width
+                - (drillArt.visible ? drillArt.width + Commons.Style.space(8) : 0)
+                - (playAllBtn.visible ? playAllBtn.width + Commons.Style.space(16) : Commons.Style.space(8))
+            )
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             elide: Text.ElideRight
@@ -1963,9 +2017,11 @@ PopupWindow {
             readonly property bool isTrackRow: rowKind === "track"
             readonly property bool hasQuickPlay: rowKind === "playlist" || rowKind === "album"
             readonly property bool isCurrentTrack: popup.activeTab === "queue" && Number(modelData.index) === popup.currentIndex
+            readonly property string rowArtUrl: String(modelData.artUrl || "")
+            readonly property bool showRowArt: rowArtUrl !== "" && !(isTrackRow && popup.drillMode === "album")
 
             width: listView.width
-            height: isTrackRow ? Commons.Style.space(40) : Commons.Style.space(42)
+            height: Commons.Style.space(42)
             radius: Commons.Style.cornerRadius
             color: isCurrentTrack
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
@@ -2004,34 +2060,78 @@ PopupWindow {
 
             Row {
               anchors.fill: parent
-              anchors.leftMargin: Commons.Style.space(12)
+              anchors.leftMargin: showRowArt ? Commons.Style.space(8) : Commons.Style.space(12)
               anchors.rightMargin: Commons.Style.space(10)
               spacing: Commons.Style.space(10)
 
-              // Left glyph / track number
-              Text {
-                width: Commons.Style.space(22)
-                horizontalAlignment: Text.AlignHCenter
+              // Left artwork thumbnail (for tracks/collections with art) or glyph / track number
+              Item {
+                id: leftSlot
+                width: showRowArt ? Commons.Style.space(30) : Commons.Style.space(22)
+                height: showRowArt ? Commons.Style.space(30) : Commons.Style.space(22)
                 anchors.verticalCenter: parent.verticalCenter
-                textFormat: Text.PlainText
-                text: {
-                  if (isCurrentTrack) return "\u{F057E}"
-                  if (isTrackRow) return Commons.I18n.formatNumber((popup.activeTab === "queue" ? index : Number(modelData.index)) + 1)
-                  if (rowKind === "artist") return "\u{F0004}"
-                  if (rowKind === "album") return "\u{F0025}"
-                  return "\u{F0CB8}"
+
+                AlbumArt {
+                  anchors.fill: parent
+                  visible: showRowArt
+                  artUrl: rowArtUrl
+                  activeLoad: popup.visible && showRowArt
+                  cornerRadius: Commons.Style.space(5)
+                  fallbackBackground: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                  fallbackIcon: isTrackRow ? "\u{F0387}" : (rowKind === "album" ? "\u{F0025}" : "\u{F0CB8}")
+                  fallbackIconColor: isCurrentTrack || !isTrackRow
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.55)
+                  fallbackIconSize: Commons.Style.font.bodySmall
+                  borderWidth: 1
+                  borderColor: isCurrentTrack
+                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
                 }
-                color: isCurrentTrack || !isTrackRow
-                  ? Commons.Color.accent
-                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
-                font.family: Commons.Style.font.family
-                font.pixelSize: isTrackRow && !isCurrentTrack ? Commons.Style.font.bodySmall : Commons.Style.font.body
-                font.bold: isCurrentTrack
+
+                // Active-track accent overlay on top of the thumbnail
+                Rectangle {
+                  anchors.fill: parent
+                  visible: showRowArt && isCurrentTrack
+                  radius: Commons.Style.space(5)
+                  color: Qt.rgba(0, 0, 0, 0.48)
+
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: "\u{F057E}"
+                    color: Commons.Color.accent
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.body
+                    font.bold: true
+                  }
+                }
+
+                Text {
+                  anchors.fill: parent
+                  visible: !showRowArt
+                  horizontalAlignment: Text.AlignHCenter
+                  verticalAlignment: Text.AlignVCenter
+                  textFormat: Text.PlainText
+                  text: {
+                    if (isCurrentTrack) return "\u{F057E}"
+                    if (isTrackRow) return Commons.I18n.formatNumber((popup.activeTab === "queue" ? index : Number(modelData.index)) + 1)
+                    if (rowKind === "artist") return "\u{F0004}"
+                    if (rowKind === "album") return "\u{F0025}"
+                    return "\u{F0CB8}"
+                  }
+                  color: isCurrentTrack || !isTrackRow
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: isTrackRow && !isCurrentTrack ? Commons.Style.font.bodySmall : Commons.Style.font.body
+                  font.bold: isCurrentTrack
+                }
               }
 
               // Main label + subtitle
               Column {
-                width: Math.max(Commons.Style.space(60), parent.width - Commons.Style.space(22) - rightSlot.width - Commons.Style.space(20))
+                width: Math.max(Commons.Style.space(60), parent.width - leftSlot.width - rightSlot.width - Commons.Style.space(20))
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 0
 

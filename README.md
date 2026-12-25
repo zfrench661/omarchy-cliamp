@@ -8,7 +8,8 @@ An Omarchy shell bar widget (`omarchy-shell` / Quickshell) featuring a live Pipe
 
 - **Live Rain EQ visualizer** powered by `parec` (`@DEFAULT_MONITOR@`) and a lightweight Python/NumPy FFT stream — pauses automatically when the bar is hidden, locked, or covered by a fullscreen window.
 - **Horizontal & vertical bar support** (`top`, `bottom`, `left`, `right`) with `fixedEdge`-aware alignment and transparent bar contrast via `bar.barForeground`.
-- **MPRIS transport & marquee** right in the bar (Previous / Play-Pause / Next, mouse wheel to skip, left-click to open the popup, right-click to open the Cliamp TUI).
+- **MPRIS transport & marquee** right in the bar (Previous / Play-Pause / Next, optional compact rounded album artwork thumbnail, mouse wheel to skip, left-click to open the popup, right-click to open the Cliamp TUI).
+- **Album artwork everywhere** — rounded album cover & album subtitle in the Now-Playing header, cover thumbnails in Queue & Playlist track lists, album cover in Album drill-down headers, and an optional compact thumbnail in the horizontal bar (falls back cleanly to themed icons when a track has no art).
 - **Scrollable Cliamp popup switcher** with horizontal tab scrolling (mouse wheel, trackpad swipe, drag, and `<` / `>` arrow buttons), Queue / Spotify / Local / Navidrome (Artists / Albums / Playlists) / Radio / YT Music browsing, shuffle, repeat, and refresh.
 
 ## Dependencies
@@ -61,6 +62,7 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 | Key | Type | Default | Description |
 | --- | ---- | ------- | ----------- |
 | `maxTrackWidth` | number (`120`–`520`) | `280` | Maximum horizontal width (in logical pixels) for the scrolling track title. |
+| `showBarArt` | boolean | `true` | Show a compact rounded album art thumbnail next to the track title in the horizontal bar. |
 
 ## Removal
 
