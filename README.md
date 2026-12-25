@@ -71,6 +71,7 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 | --- | ---- | ------- | ----------- |
 | `maxTrackWidth` | number (`80`–`520`) | `220` | Maximum horizontal width (in logical pixels) for the scrolling track title (always capped to available bar space). |
 | `showBarArt` | boolean | `true` | Show a compact rounded album art thumbnail next to the track title in the horizontal bar. |
+| `popupScale` | enum (`auto`, `compact`, `normal`, `large`) | `auto` | Dynamically scale the Cliamp popup & visualizer menu to your monitor resolution and display scaling preset (`auto`), or lock to `compact`, `normal`, or `large`. |
 
 ## Updating
 

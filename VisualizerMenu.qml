@@ -9,8 +9,32 @@ PopupCard {
   id: menu
 
   property var strings: null
+  property string popupScale: "auto"
   property string activePreset: "Rain"
   property var presets: Visualizers.FALLBACK_PRESETS
+
+  readonly property real screenDpr: {
+    var d = Number(menu.devicePixelRatio) || 0
+    if (d <= 0 && menu.anchorWindow) d = Number(menu.anchorWindow.devicePixelRatio) || 1.0
+    return Math.max(1.0, d || 1.0)
+  }
+  readonly property real popupScaleFactor: {
+    var preset = String(menu.popupScale || "auto").toLowerCase()
+    if (preset === "compact") return 0.85
+    if (preset === "normal") return 1.0
+    if (preset === "large") return 1.18
+    var w = menu.screenW > 0 ? menu.screenW : 1920
+    var h = menu.screenH > 0 ? menu.screenH : 1080
+    var resRatio = Math.min(w / 1920.0, h / 1080.0)
+    var curve = resRatio < 1.0
+      ? (0.80 + (resRatio - 0.65) * 0.57)
+      : (1.0 + (resRatio - 1.0) * 0.42)
+    var dprAdj = menu.screenDpr >= 1.75 ? 0.94 : (menu.screenDpr >= 1.35 ? 0.97 : 1.0)
+    return Math.max(0.78, Math.min(1.26, curve * dprAdj))
+  }
+  function sc(px) {
+    return Math.max(1, Math.round(Commons.Style.space(px) * menu.popupScaleFactor))
+  }
 
   signal presetSelected(string name)
 
@@ -18,9 +42,14 @@ PopupCard {
     return strings ? strings.t(key) : (fallback || key)
   }
 
-  padding: Commons.Style.space(10)
-  contentWidth: menu.fittedContentWidth(Commons.Style.space(268))
-  contentHeight: menu.cappedContentHeight(Commons.Style.space(404))
+  padding: menu.sc(10)
+  contentWidth: menu.fittedContentWidth(Math.max(Commons.Style.space(228), menu.sc(268)))
+  contentHeight: menu.cappedContentHeight(
+    Math.min(
+      menu.sc(420),
+      menu.availableCardHeight > 0 ? Math.round(menu.availableCardHeight * 0.68) : menu.sc(420)
+    )
+  )
   borderSpec: Commons.Border.flat(
     Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42),
     1
@@ -110,7 +139,7 @@ PopupCard {
         readonly property bool hovered: rowMouse.containsMouse
 
         width: presetList.width
-        height: Commons.Style.space(34)
+        height: Math.max(Commons.Style.space(30), menu.sc(34))
         radius: Math.max(4, Commons.Style.cornerRadius - 2)
         color: isActive
           ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)

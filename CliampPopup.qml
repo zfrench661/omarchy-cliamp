@@ -8,6 +8,7 @@ KeyboardPanel {
   id: popup
 
   property var strings: null
+  property string popupScale: "auto"
 
   // Live fallback info from MPRIS in BarWidget
   property string mprisTitle: ""
@@ -2079,26 +2080,70 @@ KeyboardPanel {
     }
   }
 
-  // Sizing: wide pill-capsule panel adapting smoothly to list length and screen size
-  readonly property int listDesiredHeight: {
-    if (showingSetupCard) return activeSetupService === "agent" ? Commons.Style.space(344) : Commons.Style.space(292)
-    var n = currentListModel ? currentListModel.length : 0
-    if (n === 0) return Commons.Style.space(76)
-    var rowH = Commons.Style.space(50)
-    return Math.min(Commons.Style.space(304), n * rowH + Commons.Style.space(4))
+  // Dynamic popup scaling based on desktop logical resolution, display DPR, and optional user preset
+  readonly property real screenDpr: {
+    var d = Number(popup.devicePixelRatio) || 0
+    if (d <= 0 && popup.anchorWindow) d = Number(popup.anchorWindow.devicePixelRatio) || 1.0
+    return Math.max(1.0, d || 1.0)
   }
-  readonly property int targetWidth: popup.fittedContentWidth(Commons.Style.space(536))
-  readonly property int headerHeight: Commons.Style.space(
-    144
-    + (showProgressBar ? 22 : 0)
-    + (inDrillDown ? 44 : 0)
-    + (showNavSubTabs ? 40 : 0)
-    + (showSearchBar ? 42 : 0)
-    + (showCreateBar ? 40 : 0)
-    + (showPodcastFilter ? 36 : 0)
-  )
+  readonly property real popupScaleFactor: {
+    var preset = String(popup.popupScale || "auto").toLowerCase()
+    if (preset === "compact") return 0.85
+    if (preset === "normal") return 1.0
+    if (preset === "large") return 1.18
+    var w = popup.screenW > 0 ? popup.screenW : 1920
+    var h = popup.screenH > 0 ? popup.screenH : 1080
+    var resRatio = Math.min(w / 1920.0, h / 1080.0)
+    var curve = resRatio < 1.0
+      ? (0.80 + (resRatio - 0.65) * 0.57)
+      : (1.0 + (resRatio - 1.0) * 0.42)
+    var dprAdj = popup.screenDpr >= 1.75 ? 0.94 : (popup.screenDpr >= 1.35 ? 0.97 : 1.0)
+    return Math.max(0.78, Math.min(1.26, curve * dprAdj))
+  }
+  function sc(px) {
+    return Math.max(1, Math.round(Commons.Style.space(px) * popup.popupScaleFactor))
+  }
+
+  // Sizing: wide pill-capsule panel adapting smoothly to screen resolution, scaling preset, and list length
+  readonly property int maxPopupHeight: {
+    var availH = popup.availableCardHeight > 0 ? popup.availableCardHeight : popup.sc(720)
+    var frac = (popup.screenH > 0 && popup.screenH <= 820) ? 0.82 : 0.74
+    var desiredCap = Math.min(availH - Commons.Style.space(8), Math.round(availH * frac))
+    var scaledCeiling = popup.sc(((showNavSubTabs || showPodcastFilter || showCreateBar) && showSearchBar ? 580 : 554) + (showProgressBar ? 22 : 0))
+    return Math.max(popup.sc(240), Math.min(desiredCap, scaledCeiling))
+  }
+  readonly property int targetWidth: {
+    var desiredW = Math.max(Commons.Style.space(376), Math.min(Commons.Style.space(720), popup.sc(536)))
+    var capW = popup.availableCardWidth > 0 ? Math.floor(popup.availableCardWidth * 0.92) : 0
+    return popup.fittedContentWidth(desiredW, capW)
+  }
+  readonly property int headerHeight: {
+    var h = popup.sc(showProgressBar ? 116 : 94) + Commons.Style.space(32) + popup.sc(10)
+    if (inDrillDown) h += Commons.Style.space(34) + popup.sc(10)
+    if (showNavSubTabs) h += Commons.Style.space(30) + popup.sc(10)
+    if (showSearchBar) h += Commons.Style.space(32) + popup.sc(10)
+    if (showCreateBar) h += Commons.Style.space(30) + popup.sc(10)
+    if (showPodcastFilter) h += Commons.Style.space(26) + popup.sc(10)
+    return h
+  }
+  readonly property int maxListBudget: Math.max(popup.sc(110), popup.maxPopupHeight - popup.headerHeight - popup.sc(28))
+  readonly property int listDesiredHeight: {
+    var rawH = 0
+    if (showingSetupCard) {
+      rawH = activeSetupService === "agent" ? popup.sc(344) : popup.sc(292)
+    } else {
+      var n = currentListModel ? currentListModel.length : 0
+      if (n === 0) {
+        rawH = popup.sc(76)
+      } else {
+        var rowH = Commons.Style.space(50)
+        rawH = Math.min(popup.sc(340), n * rowH + Commons.Style.space(4))
+      }
+    }
+    return Math.min(popup.maxListBudget, rawH)
+  }
   readonly property int targetHeight: popup.cappedContentHeight(
-    Math.min(Commons.Style.space(((showNavSubTabs || showPodcastFilter || showCreateBar) && showSearchBar ? 560 : 532) + (showProgressBar ? 22 : 0)), headerHeight + listDesiredHeight + Commons.Style.space(28))
+    Math.min(popup.maxPopupHeight, popup.headerHeight + popup.listDesiredHeight + popup.sc(28))
   )
 
   padding: 0
@@ -2537,14 +2582,14 @@ KeyboardPanel {
     Column {
       id: mainCol
       anchors.fill: parent
-      anchors.margins: Commons.Style.space(14)
-      spacing: Commons.Style.space(10)
+      anchors.margins: popup.sc(14)
+      spacing: popup.sc(10)
 
       // 1. Now-Playing Header (+ Interactive Seek / Progress Bar beside large artwork, matching preview-podcasts_v2)
       Rectangle {
         id: nowPlayingHeader
         width: parent.width
-        height: popup.showProgressBar ? Commons.Style.space(116) : Commons.Style.space(94)
+        height: popup.showProgressBar ? popup.sc(116) : popup.sc(94)
         radius: Commons.Style.cornerRadius + 2
         color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.055)
         border.width: 1
@@ -2576,8 +2621,8 @@ KeyboardPanel {
 
           AlbumArt {
             id: headerArt
-            width: Commons.Style.space(78)
-            height: Commons.Style.space(78)
+            width: Math.max(Commons.Style.space(58), Math.min(Commons.Style.space(96), popup.sc(78)))
+            height: width
             anchors.verticalCenter: parent.verticalCenter
             artUrl: popup.shownArtUrl
             activeLoad: popup.visible
@@ -4437,7 +4482,7 @@ KeyboardPanel {
       Item {
         id: listContainer
         width: parent.width
-        height: popup.listDesiredHeight
+        height: Math.max(popup.sc(68), Math.min(popup.listDesiredHeight, Math.max(popup.sc(68), mainCol.height - listContainer.y)))
         clip: false
 
         property bool dragActive: false
@@ -6607,7 +6652,7 @@ KeyboardPanel {
         id: contextMenuCard
         readonly property real pad: Commons.Style.space(8)
         readonly property real maxMenuHeight: Math.max(Commons.Style.space(80), card.height - pad * 2)
-        width: Math.min(card.width - pad * 2, Commons.Style.space(216))
+        width: Math.min(card.width - pad * 2, Math.max(Commons.Style.space(196), popup.sc(220)))
         height: Math.min(maxMenuHeight, contextMenuCol.implicitHeight + Commons.Style.space(12))
         x: Math.max(pad, Math.min(popup.contextMenuAnchorX, card.width - width - pad))
         y: {

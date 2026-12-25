@@ -18,7 +18,8 @@
     "defaultSection": "left",
     "defaults": {
       "maxTrackWidth": 220,
-      "showBarArt": true
+      "showBarArt": true,
+      "popupScale": "auto"
     },
     "schema": [
       {
@@ -36,6 +37,14 @@
         "label": "Show album art in bar",
         "description": "Display a compact album artwork thumbnail beside the track title in the horizontal bar.",
         "defaultValue": true
+      },
+      {
+        "key": "popupScale",
+        "type": "enum",
+        "label": "Popup scaling",
+        "options": ["auto", "compact", "normal", "large"],
+        "description": "Dynamically scale the popup to desktop resolution and display scaling (auto), or lock to compact, normal, or large.",
+        "defaultValue": "auto"
       }
     ]
   }

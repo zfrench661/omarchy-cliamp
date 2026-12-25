@@ -119,6 +119,7 @@ BarWidget {
   readonly property string trackArtUrl: activePlayer ? String(activePlayer.trackArtUrl || "") : ""
   readonly property string displayTrack: trackTitle + (trackArtist ? "  ·  " + trackArtist : "")
   readonly property bool showBarArt: root.setting("showBarArt", true) !== false
+  readonly property string popupScalePreset: String(root.setting("popupScale", "auto") || "auto")
 
   function requestEqPaint() {
     if (root.vertical) verticalRainCanvas.requestPaint()
@@ -881,6 +882,7 @@ BarWidget {
     owner: visMenuOwner
     strings: strings
     open: root.visualizerMenuOpen
+    popupScale: root.popupScalePreset
     activePreset: root.visualizerPreset
     presets: root.visualizerPresets
     onPresetSelected: function(name) { root.setVisualizer(name) }
@@ -893,6 +895,7 @@ BarWidget {
     owner: root
     strings: strings
     open: root.popupOpen
+    popupScale: root.popupScalePreset
     mprisTitle: root.popupPlayer ? String(root.popupPlayer.trackTitle || "") : ""
     mprisArtist: root.popupPlayer ? String(root.popupPlayer.trackArtist || "") : ""
     mprisAlbum: root.popupPlayer ? String(root.popupPlayer.trackAlbum || "") : ""
