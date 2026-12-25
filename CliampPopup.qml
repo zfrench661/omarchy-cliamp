@@ -166,9 +166,11 @@ KeyboardPanel {
       if (!p || !p.id) continue
       if (enabled.indexOf(p.id) !== -1) continue
       var label = String(p.name || popup.providerLabel(p.id, p.id))
+      var pIcon = popup.sourceIcon(p.id)
       items.push({
         kind: "action",
-        icon: "\u{F0415}",
+        icon: pIcon !== "" ? pIcon : "\u{F0415}",
+        iconColor: popup.sourceBrandColor(p.id),
         label: label,
         danger: false,
         action: "add-source",
@@ -220,7 +222,8 @@ KeyboardPanel {
         var qIsVid = !!rowData.sourceIsVideo
         items.push({
           kind: "action",
-          icon: qIsVid ? "\u{F0567}" : "\u{F03CC}",
+          icon: popup.sourceOpenIcon(qSrc, qIsVid),
+          iconColor: popup.sourceOpenIconColor(qSrc),
           label: popup.sourceOpenLabel(qSrc, qIsVid),
           danger: false,
           action: "open-source-queue",
@@ -274,7 +277,8 @@ KeyboardPanel {
       if (popup.activeTab === "podcast" && popup.drillMode === "album") {
         items.push({
           kind: "action",
-          icon: "\u{F0567}",
+          icon: popup.sourceOpenIcon(popup.drillId, true),
+          iconColor: popup.sourceOpenIconColor(popup.drillId),
           label: popup.sourceOpenLabel(popup.drillId, true),
           danger: false,
           action: "open-video-album",
@@ -284,7 +288,8 @@ KeyboardPanel {
         var drillIsVid = (popup.drillProvider === "yt" || popup.drillProvider === "youtube")
         items.push({
           kind: "action",
-          icon: drillIsVid ? "\u{F0567}" : "\u{F03CC}",
+          icon: popup.sourceOpenIcon(popup.drillProvider, drillIsVid),
+          iconColor: popup.sourceOpenIconColor(popup.drillProvider),
           label: popup.sourceOpenLabel(popup.drillProvider, drillIsVid),
           danger: false,
           action: popup.drillMode === "album" ? "open-video-album" : "open-video-playlist",
@@ -396,10 +401,12 @@ KeyboardPanel {
         })
       }
       if (popup.activeTab === "podcast") {
+        var podSrcHint = rowData.source || rowData.id
         items.push({
           kind: "action",
-          icon: "\u{F0567}",
-          label: popup.sourceOpenLabel(rowData.source || rowData.id, true),
+          icon: popup.sourceOpenIcon(podSrcHint, true),
+          iconColor: popup.sourceOpenIconColor(podSrcHint),
+          label: popup.sourceOpenLabel(podSrcHint, true),
           danger: false,
           action: "open-video-search",
           payload: { provider: sProv, query: popup.searchQuery, index: sIdx, title: sTitle }
@@ -429,7 +436,8 @@ KeyboardPanel {
         var sIsVid = (sProv === "yt" || sProv === "youtube")
         items.push({
           kind: "action",
-          icon: sIsVid ? "\u{F0567}" : "\u{F03CC}",
+          icon: popup.sourceOpenIcon(sProv, sIsVid),
+          iconColor: popup.sourceOpenIconColor(sProv),
           label: popup.sourceOpenLabel(sProv, sIsVid),
           danger: false,
           action: "open-video-search",
@@ -463,10 +471,12 @@ KeyboardPanel {
         action: "enqueue-saved-podcast",
         payload: { id: spId, title: spTitle, next: false }
       })
+      var savedPodHint = rowData.source || rowData.provider || rowData.id
       items.push({
         kind: "action",
-        icon: "\u{F0567}",
-        label: popup.sourceOpenLabel(rowData.source || rowData.provider || rowData.id, true),
+        icon: popup.sourceOpenIcon(savedPodHint, true),
+        iconColor: popup.sourceOpenIconColor(savedPodHint),
+        label: popup.sourceOpenLabel(savedPodHint, true),
         danger: false,
         action: "open-video-saved",
         payload: { id: spId, title: spTitle }
@@ -519,7 +529,8 @@ KeyboardPanel {
       if (popup.activeTab !== "podcast" && (prov === "spotify" || ((prov === "ytmusic" || prov === "yt" || prov === "youtube") && rowKind === "playlist" && cid.indexOf("local-yt:") !== 0))) {
         items.push({
           kind: "action",
-          icon: "\u{F03CC}",
+          icon: popup.sourceOpenIcon(prov, false),
+          iconColor: popup.sourceOpenIconColor(prov),
           label: popup.sourceOpenLabel(prov, false),
           danger: false,
           action: "open-source-collection",
@@ -1431,6 +1442,42 @@ KeyboardPanel {
     return ""
   }
 
+  function sourceIcon(hint) {
+    var s = String(hint || "").toLowerCase()
+    if (s === "spotify" || s.indexOf("spotify") === 0) return "\u{F04C7}"
+    if (s === "ytmusic" || s === "yt music" || s === "youtube" || s === "yt" || s.indexOf("yt-") === 0) return "\u{F05C3}"
+    if (s === "navidrome") return "\u{F05EE}"
+    if (s === "rss") return "\u{F046B}"
+    if (s === "podcast") return "\u{F099F}"
+    if (s === "local") return "\u{F1359}"
+    if (s === "radio" || s === "cliamp") return "\u{F043B}"
+    if (s === "queue") return "\u{F0411}"
+    return ""
+  }
+
+  function sourceBrandColor(hint) {
+    var s = String(hint || "").toLowerCase()
+    if (s === "spotify" || s.indexOf("spotify") === 0) return "#1DB954"
+    if (s === "ytmusic" || s === "yt music" || s === "youtube" || s === "yt" || s.indexOf("yt-") === 0) return "#FF3B30"
+    if (s === "navidrome") return "#38BDF8"
+    if (s === "rss") return "#F59E0B"
+    if (s === "podcast") return "#C084FC"
+    if (s === "radio" || s === "cliamp") return "#FB7185"
+    return ""
+  }
+
+  function sourceOpenIcon(hint, isVideo) {
+    var name = sourceDisplayName(hint)
+    var ic = sourceIcon(name !== "" ? name : hint)
+    if (ic !== "") return ic
+    return isVideo ? "\u{F0567}" : "\u{F03CC}"
+  }
+
+  function sourceOpenIconColor(hint) {
+    var name = sourceDisplayName(hint)
+    return sourceBrandColor(name !== "" ? name : hint)
+  }
+
   function sourceOpenLabel(hint, isVideo) {
     var name = sourceDisplayName(hint)
     if (isVideo) {
@@ -2066,7 +2113,8 @@ KeyboardPanel {
             if (!popup.canWatchVideo) return
             popup.openContextMenu(nowPlayingHeader, mouse.x, mouse.y, [{
               kind: "action",
-              icon: popup.videoSourceIsVideo ? "\u{F0567}" : "\u{F03CC}",
+              icon: popup.sourceOpenIcon(popup.videoSource, popup.videoSourceIsVideo),
+              iconColor: popup.sourceOpenIconColor(popup.videoSource),
               label: popup.sourceOpenLabel(popup.videoSource, popup.videoSourceIsVideo),
               danger: false,
               action: "open-video-current",
@@ -2503,7 +2551,10 @@ KeyboardPanel {
                     return 0
                   }
 
-                  width: tabLabel.implicitWidth + Commons.Style.space(20)
+                  readonly property string tabIcon: popup.sourceIcon(modelData.id)
+                  readonly property string tabBrandColor: popup.sourceBrandColor(modelData.id)
+
+                  width: tabContentRow.implicitWidth + Commons.Style.space(18)
                   height: Commons.Style.space(28)
                   radius: Commons.Style.cornerRadius
                   opacity: isBeingDragged ? 0.25 : 1.0
@@ -2528,17 +2579,37 @@ KeyboardPanel {
 
                   Behavior on color { ColorAnimation { duration: Commons.Style.duration(120) } }
 
-                  Text {
-                    id: tabLabel
+                  Row {
+                    id: tabContentRow
                     anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    text: modelData.id === "queue" && popup.queueItems.length > 0
-                      ? modelData.label + " (" + Commons.I18n.formatNumber(popup.queueItems.length) + ")"
-                      : modelData.label
-                    color: selected ? Commons.Color.background : Commons.Color.popups.text
-                    font.family: Commons.Style.font.family
-                    font.pixelSize: Commons.Style.font.bodySmall
-                    font.bold: selected
+                    spacing: Commons.Style.space(5)
+
+                    Text {
+                      visible: tabPill.tabIcon !== ""
+                      anchors.verticalCenter: parent.verticalCenter
+                      textFormat: Text.PlainText
+                      text: tabPill.tabIcon
+                      color: tabPill.selected
+                        ? Commons.Color.background
+                        : (tabPill.tabBrandColor !== ""
+                            ? tabPill.tabBrandColor
+                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72))
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall + 1
+                    }
+
+                    Text {
+                      id: tabLabel
+                      anchors.verticalCenter: parent.verticalCenter
+                      textFormat: Text.PlainText
+                      text: modelData.id === "queue" && popup.queueItems.length > 0
+                        ? modelData.label + " (" + Commons.I18n.formatNumber(popup.queueItems.length) + ")"
+                        : modelData.label
+                      color: selected ? Commons.Color.background : Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                      font.bold: selected
+                    }
                   }
 
                   MouseArea {
@@ -2589,7 +2660,7 @@ KeyboardPanel {
                         tabScrollAnim.stop()
                         tabStrip.dragSourceIdx = tabPill.sourceIdx
                         tabStrip.dragTargetIdx = tabPill.sourceIdx
-                        tabStrip.dragLabel = tabLabel.text
+                        tabStrip.dragLabel = (tabPill.tabIcon !== "" ? tabPill.tabIcon + " " : "") + tabLabel.text
                         tabStrip.dragWidth = tabPill.width
                         tabStrip.dragSelected = tabPill.selected
                         tabStrip.dragActive = true
@@ -3594,7 +3665,13 @@ KeyboardPanel {
             delegate: Rectangle {
               required property var modelData
               readonly property bool selected: popup.podcastSearchFilter === modelData.id
-              width: pfLabel.implicitWidth + Commons.Style.space(16)
+              readonly property string pfIcon: modelData.id === "podcast"
+                ? popup.sourceIcon("rss")
+                : (modelData.id !== "all" ? popup.sourceIcon(modelData.id) : "")
+              readonly property string pfColor: modelData.id === "podcast"
+                ? popup.sourceBrandColor("rss")
+                : (modelData.id !== "all" ? popup.sourceBrandColor(modelData.id) : "")
+              width: pfRow.implicitWidth + Commons.Style.space(16)
               height: Commons.Style.space(24)
               radius: Commons.Style.cornerRadius
               color: selected
@@ -3605,15 +3682,31 @@ KeyboardPanel {
               border.width: selected ? 1 : 0
               border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
 
-              Text {
-                id: pfLabel
+              Row {
+                id: pfRow
                 anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: modelData.label
-                color: selected ? Commons.Color.accent : Commons.Color.popups.text
-                font.family: Commons.Style.font.family
-                font.pixelSize: Commons.Style.font.caption
-                font.bold: selected
+                spacing: Commons.Style.space(4)
+
+                Text {
+                  visible: pfIcon !== ""
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: pfIcon
+                  color: pfColor !== "" ? pfColor : (selected ? Commons.Color.accent : Commons.Color.popups.text)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.caption + 1
+                }
+
+                Text {
+                  id: pfLabel
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: modelData.label
+                  color: selected ? Commons.Color.accent : Commons.Color.popups.text
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.caption
+                  font.bold: selected
+                }
               }
 
               MouseArea {
@@ -4504,16 +4597,18 @@ KeyboardPanel {
                     spacing: Commons.Style.space(8)
 
                     Text {
-                      width: Commons.Style.space(14)
+                      width: Commons.Style.space(16)
                       horizontalAlignment: Text.AlignHCenter
                       anchors.verticalCenter: parent.verticalCenter
                       textFormat: Text.PlainText
                       text: String(menuEntry.modelData.icon || "")
                       color: menuEntry.modelData.danger
                         ? (menuActionArea.containsMouse ? Commons.Color.urgent : Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.85))
-                        : ((menuActionArea.containsMouse || menuEntry.modelData.active) ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78))
+                        : (menuEntry.modelData.iconColor && String(menuEntry.modelData.iconColor) !== ""
+                            ? String(menuEntry.modelData.iconColor)
+                            : ((menuActionArea.containsMouse || menuEntry.modelData.active) ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78)))
                       font.family: Commons.Style.font.family
-                      font.pixelSize: Commons.Style.font.bodySmall
+                      font.pixelSize: Commons.Style.font.bodySmall + 1
                     }
 
                     Text {
