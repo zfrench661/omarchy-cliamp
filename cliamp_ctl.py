@@ -36,6 +36,8 @@ YT_PLAYLISTS_FILE = os.path.join(STATE_DIR, "cliamp-yt-playlists.json")
 HIDDEN_FILE = os.path.join(STATE_DIR, "cliamp-hidden.json")
 HIDDEN_PLAYLISTS_FILE = os.path.join(STATE_DIR, "cliamp-hidden-playlists.json")
 PLAYLIST_SORT_FILE = os.path.join(STATE_DIR, "cliamp-playlist-sort.json")
+PLAYLIST_ART_FILE = os.path.join(STATE_DIR, "cliamp-playlist-art.json")
+CONTEXT_FILE = os.path.join(STATE_DIR, "cliamp-context.json")
 VALID_PLAYLIST_SORT_MODES = {"default", "name_asc", "name_desc", "custom"}
 YT_PROVIDERS = {"ytmusic", "yt", "youtube"}
 NATIVE_WRITABLE_PROVIDERS = {"spotify", "navidrome", "local"}
@@ -187,6 +189,39 @@ def save_quickplay_path(path):
         os.replace(tmp, QUICKPLAY_FILE)
     except OSError:
         pass
+
+
+def load_context_state():
+    try:
+        if not os.path.isfile(CONTEXT_FILE):
+            return {"active": False, "contextId": "", "contextKeys": [], "explicitKeys": []}
+        with open(CONTEXT_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict) or not data.get("active"):
+            return {"active": False, "contextId": "", "contextKeys": [], "explicitKeys": []}
+        return {
+            "active": True,
+            "contextId": str(data.get("contextId") or "")[:240],
+            "contextKeys": [str(x)[:260] for x in (data.get("contextKeys") or [])[:500] if x],
+            "explicitKeys": [str(x)[:260] for x in (data.get("explicitKeys") or [])[:500] if x],
+        }
+    except (OSError, ValueError):
+        return {"active": False, "contextId": "", "contextKeys": [], "explicitKeys": []}
+
+
+def save_context_state(ctx):
+    try:
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        tmp = CONTEXT_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(ctx, fh)
+        os.replace(tmp, CONTEXT_FILE)
+    except OSError:
+        pass
+
+
+def clear_context_state():
+    save_context_state({"active": False, "contextId": "", "contextKeys": [], "explicitKeys": []})
 
 
 def load_saved_visualizer():
@@ -418,14 +453,309 @@ def find_yt_playlist(playlist_id):
     raise RuntimeError("Playlist not found")
 
 
+def canonical_track_key(raw_track, norm_track=None):
+    path = str((raw_track or {}).get("path") or "").strip()
+    if path:
+        if "/rest/stream" in path:
+            try:
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+                tid = (qs.get("id") or [""])[0].strip()
+                if tid:
+                    return f"navidrome:{tid[:160]}"
+            except Exception:
+                pass
+        ym = YT_ID_RE.search(path)
+        if ym:
+            return f"yt:{ym.group(1)}"
+        if path.startswith("spotify:"):
+            return path[:200]
+        return path[:260]
+    src = norm_track or raw_track or {}
+    t = str(src.get("title") or src.get("name") or "").strip().lower()
+    a = str(src.get("artist") or "").strip().lower()
+    return f"{t}|{a}"[:240]
+
+
+def title_artist_key(raw_track, norm_track=None):
+    src = norm_track or raw_track or {}
+    t = str(src.get("title") or src.get("name") or "").strip().lower()
+    a = str(src.get("artist") or "").strip().lower()
+    return f"{t}|{a}"[:240] if t else ""
+
+
+def load_playlist_art_map():
+    if not os.path.isfile(PLAYLIST_ART_FILE):
+        return {}
+    try:
+        with open(PLAYLIST_ART_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_playlist_art_map(amap):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = PLAYLIST_ART_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(amap, fh, indent=2)
+    os.replace(tmp, PLAYLIST_ART_FILE)
+
+
+def fetch_history_play_counts():
+    by_key = {}
+    by_ta = {}
+    try:
+        res = remote_call("history.list", {"limit": 500}, timeout=4)
+        for entry in (res.get("items") or []):
+            tr = entry.get("track") if isinstance(entry, dict) else None
+            if not isinstance(tr, dict):
+                continue
+            ck = canonical_track_key(tr)
+            if ck:
+                by_key[ck] = by_key.get(ck, 0) + 1
+            ta = title_artist_key(tr)
+            if ta:
+                by_ta[ta] = by_ta.get(ta, 0) + 1
+    except Exception:
+        pass
+    return by_key, by_ta
+
+
+def track_art_from_raw(raw_t, norm_t=None):
+    if norm_t and norm_t.get("artUrl"):
+        return clean_art_url(norm_t.get("artUrl"))
+    if isinstance(raw_t, dict):
+        return clean_art_url(raw_t.get("album_art_url") or raw_t.get("cover_art_url") or "") or youtube_thumb_url(raw_t.get("path"))
+    return ""
+
+
+def compute_top_art_record(rec, raw_tracks, norm_tracks=None, hist_pair=None):
+    rec = rec if isinstance(rec, dict) else {}
+    saved_counts = rec.get("counts") if isinstance(rec.get("counts"), dict) else {}
+
+    if hist_pair is None:
+        hist_pair = fetch_history_play_counts()
+    hist_by_key, hist_by_ta = hist_pair
+
+    raw_list = [t for t in (raw_tracks or [])[:200] if isinstance(t, dict)]
+    norm_list = norm_tracks if isinstance(norm_tracks, list) else []
+
+    art_plays = {}
+    art_freq = {}
+    first_art = ""
+    for i, raw_t in enumerate(raw_list):
+        norm_t = norm_list[i] if i < len(norm_list) and isinstance(norm_list[i], dict) else None
+        art = track_art_from_raw(raw_t, norm_t)
+        if not art:
+            continue
+        if not first_art:
+            first_art = art
+        art_freq[art] = art_freq.get(art, 0) + 1
+        ck = canonical_track_key(raw_t, norm_t)
+        ta = title_artist_key(raw_t, norm_t)
+        local_cnt = 0
+        if ck in saved_counts and isinstance(saved_counts[ck], dict):
+            local_cnt = int(saved_counts[ck].get("count") or 0)
+        hist_cnt = hist_by_key.get(ck, 0)
+        if hist_cnt == 0 and ta:
+            hist_cnt = hist_by_ta.get(ta, 0)
+        total = max(local_cnt, hist_cnt) if (local_cnt > 0 and hist_cnt > 0) else (local_cnt + hist_cnt)
+        if total > 0:
+            art_plays[art] = art_plays.get(art, 0) + total
+
+    top_played_art = ""
+    if art_plays:
+        top_played_art = max(art_plays.items(), key=lambda kv: (kv[1], art_freq.get(kv[0], 0)))[0]
+
+    fallback_art = ""
+    if art_freq:
+        fallback_art = max(art_freq.items(), key=lambda kv: (kv[1], 1 if kv[0] == first_art else 0))[0]
+
+    new_rec = {
+        "artUrl": top_played_art,
+        "fallbackArtUrl": fallback_art,
+        "probed": True,
+        "counts": saved_counts,
+    }
+    return new_rec, (top_played_art or fallback_art)
+
+
+def compute_playlist_top_art(provider, playlist_id, raw_tracks, norm_tracks=None, hist_pair=None):
+    pkey = playlist_hidden_key(provider, playlist_id)
+    amap = load_playlist_art_map()
+    rec = amap.get(pkey) if isinstance(amap.get(pkey), dict) else {}
+    new_rec, best_art = compute_top_art_record(rec, raw_tracks, norm_tracks, hist_pair=hist_pair)
+    if (
+        rec.get("artUrl") != new_rec["artUrl"]
+        or rec.get("fallbackArtUrl") != new_rec["fallbackArtUrl"]
+        or not rec.get("probed")
+    ):
+        amap[pkey] = new_rec
+        save_playlist_art_map(amap)
+    return best_art
+
+
+def record_playlist_play(provider, playlist_id, raw_track):
+    if not isinstance(raw_track, dict):
+        return ""
+    try:
+        provider = validate_provider(provider)
+    except Exception:
+        return ""
+    pid = str(playlist_id or "").strip()[:200]
+    if not pid:
+        return ""
+    ck = canonical_track_key(raw_track)
+    art = track_art_from_raw(raw_track)
+    if not ck:
+        return ""
+
+    pkey = playlist_hidden_key(provider, pid)
+    amap = load_playlist_art_map()
+    rec = amap.get(pkey) if isinstance(amap.get(pkey), dict) else {}
+    counts = rec.get("counts") if isinstance(rec.get("counts"), dict) else {}
+    cur = counts.get(ck) if isinstance(counts.get(ck), dict) else {"count": 0, "artUrl": ""}
+    cur_cnt = int(cur.get("count") or 0) + 1
+    cur_art = art or clean_art_url(cur.get("artUrl") or "")
+    counts[ck] = {"count": cur_cnt, "artUrl": cur_art}
+    if len(counts) > 200:
+        top_keys = sorted(counts.keys(), key=lambda k: int((counts[k] or {}).get("count") or 0), reverse=True)[:200]
+        counts = {k: counts[k] for k in top_keys}
+
+    # Aggregate plays by album art URL so the playlist cover reflects its most-played album/song
+    art_totals = {}
+    for entry in counts.values():
+        if not isinstance(entry, dict):
+            continue
+        u = clean_art_url(entry.get("artUrl") or "")
+        c = int(entry.get("count") or 0)
+        if u and c > 0:
+            art_totals[u] = art_totals.get(u, 0) + c
+    top_art = max(art_totals.items(), key=lambda kv: kv[1])[0] if art_totals else cur_art
+    rec["counts"] = counts
+    if top_art:
+        rec["artUrl"] = top_art
+    amap[pkey] = rec
+    save_playlist_art_map(amap)
+    return top_art
+
+
+def apply_playlist_most_played_art(provider, items):
+    amap = load_playlist_art_map()
+    missing_for_probe = []
+    unprobed_count = 0
+    out = []
+    for item in items:
+        copy = dict(item)
+        pid = str(copy.get("id") or "")
+        pkey = playlist_hidden_key(provider, pid)
+        rec = amap.get(pkey) if isinstance(amap.get(pkey), dict) else {}
+        top_art = clean_art_url(rec.get("artUrl") or "")
+        fb_art = clean_art_url(rec.get("fallbackArtUrl") or "")
+        if top_art:
+            copy["artUrl"] = top_art
+        elif not copy.get("artUrl") and fb_art:
+            copy["artUrl"] = fb_art
+        elif not copy.get("artUrl") and not rec.get("probed") and int(copy.get("count") if copy.get("count") is not None else -1) != 0 and not pid.startswith(LOCAL_YT_PREFIX):
+            if provider in ("navidrome", "local"):
+                missing_for_probe.append((len(out), pid))
+            elif provider in ("spotify", "ytmusic", "yt", "youtube"):
+                unprobed_count += 1
+        out.append(copy)
+
+    # Lazily populate artwork for Navidrome/Local playlists right away (local/LAN is instant)
+    if missing_for_probe:
+        hist_pair = fetch_history_play_counts()
+        for idx_out, pid in missing_for_probe[:6]:
+            try:
+                res = remote_call("provider.tracks", {"provider": provider, "playlist": pid, "limit": 100}, timeout=8)
+                raw_t = res.get("items") or res.get("tracks") or []
+                art = compute_playlist_top_art(provider, pid, raw_t, None, hist_pair=hist_pair)
+                if art:
+                    out[idx_out]["artUrl"] = art
+            except Exception:
+                pass
+        if len(missing_for_probe) > 6:
+            unprobed_count += len(missing_for_probe) - 6
+    return out, (unprobed_count > 0)
+
+
+def hydrate_playlist_art(provider, batch_limit=12):
+    provider = validate_provider(provider)
+    batch_limit = max(1, min(25, int(batch_limit or 12)))
+    if provider == "podcast":
+        return {"ok": True, "provider": provider, "artMap": {}, "remaining": 0}
+
+    # Read current playlist list (uses cache when fresh so this is instant)
+    pl_payload = fetch_playlists(provider, refresh=False)
+    items = pl_payload.get("playlists") or []
+    amap = load_playlist_art_map()
+    candidates = []
+    for p in items:
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("id") or "")
+        if not pid or pid.startswith(LOCAL_YT_PREFIX):
+            continue
+        if int(p.get("count") if p.get("count") is not None else -1) == 0:
+            continue
+        pkey = playlist_hidden_key(provider, pid)
+        rec = amap.get(pkey) if isinstance(amap.get(pkey), dict) else {}
+        if rec.get("probed") or p.get("artUrl"):
+            continue
+        candidates.append(pid)
+
+    if not candidates:
+        return {"ok": True, "provider": provider, "artMap": {}, "remaining": 0}
+
+    batch = candidates[:batch_limit]
+    remaining = max(0, len(candidates) - len(batch))
+    ensure_running()
+    hist_pair = fetch_history_play_counts()
+
+    def probe_one(pid):
+        try:
+            res = remote_call("provider.tracks", {"provider": provider, "playlist": pid, "limit": 50}, timeout=12)
+            raw_t = res.get("items") or res.get("tracks") or []
+            return pid, raw_t, True
+        except Exception:
+            return pid, [], False
+
+    art_updates = {}
+    changed = False
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for pid, raw_t, ok_fetch in pool.map(probe_one, batch):
+            if not ok_fetch:
+                continue
+            pkey = playlist_hidden_key(provider, pid)
+            rec = amap.get(pkey) if isinstance(amap.get(pkey), dict) else {}
+            new_rec, best_art = compute_top_art_record(rec, raw_t, None, hist_pair=hist_pair)
+            amap[pkey] = new_rec
+            changed = True
+            if best_art:
+                art_updates[pid] = best_art
+
+    if changed:
+        save_playlist_art_map(amap)
+
+    return {
+        "ok": True,
+        "provider": provider,
+        "artMap": art_updates,
+        "remaining": remaining,
+    }
+
+
 def public_yt_playlists(provider):
     out = []
+    hist_pair = None
     for pl in load_yt_playlists():
         art = ""
-        for t in pl["tracks"]:
-            art = clean_art_url(t.get("album_art_url") or t.get("cover_art_url") or "") or youtube_thumb_url(t.get("path"))
-            if art:
-                break
+        if pl["tracks"]:
+            if hist_pair is None:
+                hist_pair = fetch_history_play_counts()
+            art = compute_playlist_top_art(provider, pl["id"], pl["tracks"], None, hist_pair=hist_pair)
         out.append({
             "id": pl["id"],
             "name": pl["name"],
@@ -747,7 +1077,7 @@ def navidrome_subsonic_call(endpoint, extra_params):
     url = f"{base_url}/rest/{endpoint}.view?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": "omarchy-cliamp/1.3"})
     with urllib.request.urlopen(req, timeout=10) as resp:
-        raw = resp.read(65536).decode("utf-8", errors="replace")
+        raw = resp.read(1048576).decode("utf-8", errors="replace")
     data = json.loads(raw)
     sub = data.get("subsonic-response") if isinstance(data, dict) else None
     if not isinstance(sub, dict) or sub.get("status") != "ok":
@@ -1389,7 +1719,34 @@ def build_snapshot():
                 hide_idx = qp_indices[0]
 
     all_queue = normalize_tracks(raw_items)
-    visible_queue = [t for t in all_queue if t["index"] != hide_idx]
+    ctx = load_context_state()
+    if ctx.get("active"):
+        ctx_key_set = set(ctx.get("contextKeys") or [])
+        raw_dicts = [item for item in raw_items if isinstance(item, dict)]
+        item_keys = [canonical_track_key(item) for item in raw_dicts]
+        if not raw_dicts or (ctx_key_set and not any(k in ctx_key_set for k in item_keys)):
+            clear_context_state()
+            visible_queue = [t for t in all_queue if t["index"] != hide_idx]
+        else:
+            # Show ONLY explicitly queued tracks in the Queue tab while the full playlist/album runs as playback context
+            exp_remaining = {}
+            for k in (ctx.get("explicitKeys") or []):
+                exp_remaining[k] = exp_remaining.get(k, 0) + 1
+            ordered_pairs = []
+            for pos_i, t in enumerate(all_queue):
+                k = item_keys[pos_i] if pos_i < len(item_keys) else ""
+                ordered_pairs.append((0 if t["index"] >= idx else 1, pos_i, t, k))
+            ordered_pairs.sort(key=lambda tup: (tup[0], tup[1]))
+            chosen_indices = set()
+            for _, _, t, k in ordered_pairs:
+                if t["index"] == hide_idx:
+                    continue
+                if k and exp_remaining.get(k, 0) > 0:
+                    exp_remaining[k] -= 1
+                    chosen_indices.add(t["index"])
+            visible_queue = [t for t in all_queue if t["index"] in chosen_indices]
+    else:
+        visible_queue = [t for t in all_queue if t["index"] != hide_idx]
 
     cur_track_obj = q_meta.get("current") if isinstance(q_meta.get("current"), dict) else {}
     title = clean(track_obj.get("title") or cur_track_obj.get("title") or "", 100)
@@ -1428,6 +1785,12 @@ def build_snapshot():
     if not cur_src_name:
         cur_src_name, cur_src_video = source_info_for_track(cur_track_obj)
 
+    dur_secs = int(float(player.get("duration") or track_obj.get("duration") or cur_track_obj.get("duration") or 0))
+    pos_secs = max(0.0, float(player.get("position") or 0))
+    if dur_secs > 0:
+        pos_secs = min(pos_secs, float(dur_secs))
+    seekable = bool(player.get("seekable")) if "seekable" in player else (dur_secs > 0)
+
     return {
         "ok": True,
         "state": clean(player.get("state") or "stopped", 20).lower(),
@@ -1438,8 +1801,9 @@ def build_snapshot():
         "index": idx,
         "shuffle": bool(q_meta.get("shuffle", False)),
         "repeat": clean(q_meta.get("repeat") or "off", 16).capitalize(),
-        "position": int(float(player.get("position") or 0)),
-        "duration": int(float(player.get("duration") or track_obj.get("duration") or 0)),
+        "position": round(pos_secs, 2),
+        "duration": dur_secs,
+        "seekable": seekable,
         "visualizer": vis_active,
         "visualizers": vis_list,
         "spotifySignedIn": spotify_signed_in(available_providers),
@@ -1450,6 +1814,44 @@ def build_snapshot():
         "availableProviders": available_providers,
         "enabledSources": enabled_sources,
     }
+
+
+def fetch_progress():
+    ensure_running()
+    snap = run_cliamp(["remote", "state"], timeout=3)
+    player = snap.get("player") if isinstance(snap.get("player"), dict) else {}
+    q_meta = snap.get("queue") if isinstance(snap.get("queue"), dict) else {}
+    track_obj = snap.get("track") if isinstance(snap.get("track"), dict) else {}
+    cur_track_obj = q_meta.get("current") if isinstance(q_meta.get("current"), dict) else {}
+    dur_secs = int(float(player.get("duration") or track_obj.get("duration") or cur_track_obj.get("duration") or 0))
+    pos_secs = max(0.0, float(player.get("position") or 0))
+    if dur_secs > 0:
+        pos_secs = min(pos_secs, float(dur_secs))
+    seekable = bool(player.get("seekable")) if "seekable" in player else (dur_secs > 0)
+    return {
+        "ok": True,
+        "state": clean(player.get("state") or "stopped", 20).lower(),
+        "title": clean(track_obj.get("title") or cur_track_obj.get("title") or "", 100),
+        "position": round(pos_secs, 2),
+        "duration": dur_secs,
+        "seekable": seekable,
+    }
+
+
+def seek_position(seconds):
+    ensure_running()
+    pos = max(0.0, float(seconds))
+    remote_call("player.seek", {"position": pos}, timeout=6)
+    out = fetch_progress()
+    if out.get("duration", 0) > 0 and abs(out.get("position", 0) - pos) > 3:
+        out["position"] = round(min(pos, float(out["duration"])), 2)
+    return out
+
+
+def seek_delta(delta_seconds):
+    ensure_running()
+    remote_call("player.seek", {"delta": float(delta_seconds)}, timeout=6)
+    return fetch_progress()
 
 
 def load_cache(name, ttl, refresh=False):
@@ -1511,6 +1913,7 @@ def fetch_playlists(provider, refresh=False):
             base_items = public_yt_playlists(provider) + remote_only
         sorted_items, sort_mode, has_custom = apply_playlist_sort(provider, base_items)
         annotated, hidden_count = annotate_playlists_hidden(provider, sorted_items)
+        annotated, needs_art = apply_playlist_most_played_art(provider, annotated)
         return {
             "ok": True,
             "provider": provider,
@@ -1518,6 +1921,7 @@ def fetch_playlists(provider, refresh=False):
             "sortMode": sort_mode,
             "hasCustomOrder": has_custom,
             "hiddenCount": hidden_count,
+            "needsArtHydrate": needs_art,
         }
 
     ensure_running()
@@ -1581,6 +1985,7 @@ def fetch_playlists(provider, refresh=False):
     combined = (public_yt_playlists(provider) + items) if provider in YT_PROVIDERS else items
     sorted_items, sort_mode, has_custom = apply_playlist_sort(provider, combined)
     annotated, hidden_count = annotate_playlists_hidden(provider, sorted_items)
+    annotated, needs_art = apply_playlist_most_played_art(provider, annotated)
     return {
         "ok": True,
         "provider": provider,
@@ -1588,6 +1993,7 @@ def fetch_playlists(provider, refresh=False):
         "sortMode": sort_mode,
         "hasCustomOrder": has_custom,
         "hiddenCount": hidden_count,
+        "needsArtHydrate": needs_art,
     }
 
 
@@ -1596,25 +2002,69 @@ def fetch_artists(provider, refresh=False):
     ttl = CACHE_TTL.get(provider, 60)
     cached = load_cache(f"artists-{provider}", ttl, refresh)
     if cached is not None:
-        return cached
+        if provider == "navidrome" and load_navidrome_config() is not None:
+            cached_list = cached.get("artists") or []
+            if cached_list and not any(isinstance(a, dict) and a.get("artUrl") for a in cached_list):
+                cached = None
+        if cached is not None:
+            return cached
 
     ensure_running()
-    res = remote_call("provider.artists", {"provider": provider, "limit": MAX_ITEMS}, timeout=15)
     items = []
-    for a in (res.get("items") or [])[:MAX_ITEMS]:
-        if not isinstance(a, dict):
-            continue
-        aid = str(a.get("id") or "")
-        name = clean(a.get("name") or aid, 90)
-        if not aid or not name:
-            continue
-        count = a.get("album_count")
-        items.append({
-            "id": aid[:200],
-            "name": name,
-            "provider": provider,
-            "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
-        })
+    used_subsonic = False
+    if provider == "navidrome" and load_navidrome_config() is not None:
+        try:
+            sub = navidrome_subsonic_call("getArtists", {})
+            indexes = (sub.get("artists") or {}).get("index") or []
+            if isinstance(indexes, dict):
+                indexes = [indexes]
+            for ix in indexes:
+                if not isinstance(ix, dict):
+                    continue
+                ar_list = ix.get("artist") or []
+                if isinstance(ar_list, dict):
+                    ar_list = [ar_list]
+                for a in ar_list:
+                    if len(items) >= MAX_ITEMS:
+                        break
+                    if not isinstance(a, dict):
+                        continue
+                    aid = str(a.get("id") or "")
+                    name = clean(a.get("name") or aid, 90)
+                    if not aid or not name:
+                        continue
+                    count = a.get("albumCount")
+                    art_url = clean_art_url(a.get("artistImageUrl") or "")
+                    items.append({
+                        "id": aid[:200],
+                        "name": name,
+                        "provider": "navidrome",
+                        "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
+                        "artUrl": art_url,
+                    })
+                if len(items) >= MAX_ITEMS:
+                    break
+            used_subsonic = len(items) > 0
+        except Exception:
+            items = []
+
+    if not used_subsonic:
+        res = remote_call("provider.artists", {"provider": provider, "limit": MAX_ITEMS}, timeout=15)
+        for a in (res.get("items") or [])[:MAX_ITEMS]:
+            if not isinstance(a, dict):
+                continue
+            aid = str(a.get("id") or "")
+            name = clean(a.get("name") or aid, 90)
+            if not aid or not name:
+                continue
+            count = a.get("album_count")
+            items.append({
+                "id": aid[:200],
+                "name": name,
+                "provider": provider,
+                "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
+                "artUrl": clean_art_url(a.get("artist_image_url") or a.get("album_art_url") or ""),
+            })
     payload = {"ok": True, "provider": provider, "artists": items}
     save_cache(f"artists-{provider}", ttl, payload)
     return payload
@@ -2233,11 +2683,13 @@ def fetch_tracks(provider, playlist_id):
     if pid.startswith(LOCAL_YT_PREFIX):
         pl = find_yt_playlist(pid)
         tracks, hidden_count = annotate_playlist_tracks(provider, pid, pl["tracks"])
+        top_art = compute_playlist_top_art(provider, pid, pl["tracks"], tracks)
         return {
             "ok": True,
             "provider": provider,
             "playlist": pid[:200],
             "hiddenCount": hidden_count,
+            "topArtUrl": top_art,
             "tracks": tracks,
         }
     ensure_running()
@@ -2248,11 +2700,13 @@ def fetch_tracks(provider, playlist_id):
     )
     raw_items = res.get("items") or res.get("tracks") or []
     tracks, hidden_count = annotate_playlist_tracks(provider, pid, raw_items)
+    top_art = compute_playlist_top_art(provider, pid, raw_items, tracks)
     return {
         "ok": True,
         "provider": provider,
         "playlist": pid[:200],
         "hiddenCount": hidden_count,
+        "topArtUrl": top_art,
         "tracks": tracks,
     }
 
@@ -2468,6 +2922,7 @@ def search_provider(provider, query):
                     "id": str(a.get("id") or "")[:200],
                     "name": clean(a.get("name") or "", 90),
                     "count": int(a.get("count")) if isinstance(a.get("count"), (int, float)) else -1,
+                    "artUrl": clean_art_url(a.get("artUrl") or ""),
                     "provider": "navidrome",
                     "source": "navidrome",
                 })
@@ -2721,8 +3176,35 @@ def fetch_raw_track(method, params, track_index):
 def enqueue_raw_track(raw, play_next=False):
     raw_path = str(raw.get("path") or "")
     prev_qp = load_quickplay_path()
-    # If the user explicitly queues the currently quick-played track, promote it instead of duplicating
-    if raw_path and raw_path == prev_qp and not play_next:
+    ctx = load_context_state()
+    ck = canonical_track_key(raw)
+    if ctx.get("active"):
+        q_before = remote_call("queue.list", {"limit": 200}, timeout=5)
+        cur_idx = int(q_before.get("index") if q_before.get("index") is not None else -1)
+        before_items = [x for x in (q_before.get("items") or q_before.get("tracks") or []) if isinstance(x, dict)]
+        remote_call("queue.add", {"tracks": [strip_track_index(raw)], "next": True}, timeout=12)
+        if not play_next and cur_idx >= 0 and ctx.get("explicitKeys"):
+            exp_set = set(ctx["explicitKeys"])
+            upcoming_exp = 0
+            for i in range(cur_idx + 1, len(before_items)):
+                if canonical_track_key(before_items[i]) in exp_set:
+                    upcoming_exp += 1
+                else:
+                    break
+            if upcoming_exp > 0:
+                try:
+                    remote_call("queue.move", {"from": cur_idx + 1, "to": cur_idx + 1 + upcoming_exp}, timeout=6)
+                except Exception:
+                    pass
+        if ck:
+            exp_list = list(ctx.get("explicitKeys") or [])
+            if play_next:
+                exp_list.insert(0, ck)
+            else:
+                exp_list.append(ck)
+            ctx["explicitKeys"] = exp_list[:500]
+            save_context_state(ctx)
+    elif raw_path and raw_path == prev_qp and not play_next:
         save_quickplay_path("")
     else:
         add_params = {"tracks": [strip_track_index(raw)]}
@@ -2731,6 +3213,79 @@ def enqueue_raw_track(raw, play_next=False):
         remote_call("queue.add", add_params, timeout=12)
     snap = build_snapshot()
     snap["addedTitle"] = clean(raw.get("title") or raw.get("name") or "", 90)
+    return snap
+
+
+def enqueue_raw_tracks(raw_items):
+    clean_items = [strip_track_index(t) for t in (raw_items or [])[:200] if isinstance(t, dict)]
+    if not clean_items:
+        raise RuntimeError("No tracks to add")
+    ctx = load_context_state()
+    remote_call("queue.add", {"tracks": clean_items}, timeout=15)
+    if ctx.get("active"):
+        exp_list = list(ctx.get("explicitKeys") or [])
+        for t in clean_items:
+            ck = canonical_track_key(t)
+            if ck:
+                exp_list.append(ck)
+        ctx["explicitKeys"] = exp_list[:500]
+        save_context_state(ctx)
+    snap = build_snapshot()
+    snap["addedCount"] = len(clean_items)
+    return snap
+
+
+def load_playback_context(context_id, raw_tracks, start_index=0):
+    ensure_running()
+    clean_items = [strip_track_index(t) for t in (raw_tracks or [])[:200] if isinstance(t, dict)]
+    if not clean_items:
+        raise RuntimeError("No tracks to play")
+    start_idx = max(0, min(len(clean_items) - 1, int(start_index or 0)))
+    target_key = canonical_track_key(clean_items[start_idx])
+
+    # Fast path: if this exact playlist/album is already the active context, jump straight to the clicked song
+    ctx = load_context_state()
+    if ctx.get("active") and ctx.get("contextId") == context_id and target_key:
+        try:
+            q_res = remote_call("queue.list", {"limit": 250}, timeout=5)
+            q_items = q_res.get("items") or q_res.get("tracks") or []
+            for i, item in enumerate(q_items):
+                if isinstance(item, dict) and canonical_track_key(item) == target_key:
+                    item_idx = int(item.get("index")) if item.get("index") is not None else i
+                    save_quickplay_path("")
+                    remote_call("queue.play", {"index": item_idx}, timeout=8)
+                    snap = build_snapshot()
+                    if snap.get("state") != "playing":
+                        try:
+                            remote_call("player.play", {}, timeout=5)
+                            snap = build_snapshot()
+                        except Exception:
+                            pass
+                    return snap
+        except Exception:
+            pass
+
+    save_quickplay_path("")
+    remote_call("queue.clear", {}, timeout=8)
+    if start_idx == 0:
+        remote_call("queue.add", {"tracks": clean_items, "play": True}, timeout=20)
+    else:
+        remote_call("queue.add", {"tracks": clean_items}, timeout=20)
+        remote_call("queue.play", {"index": start_idx}, timeout=8)
+
+    save_context_state({
+        "active": True,
+        "contextId": str(context_id)[:240],
+        "contextKeys": [canonical_track_key(t) for t in clean_items if canonical_track_key(t)],
+        "explicitKeys": [],
+    })
+    snap = build_snapshot()
+    if snap.get("state") != "playing":
+        try:
+            remote_call("player.play", {}, timeout=5)
+            snap = build_snapshot()
+        except Exception:
+            pass
     return snap
 
 
@@ -2792,13 +3347,8 @@ def enqueue_collection(provider, method, params):
     provider = validate_provider(provider)
     ensure_running()
     res = remote_call(method, dict(params, limit=200), timeout=15)
-    raw_items = [strip_track_index(t) for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict)]
-    if not raw_items:
-        raise RuntimeError("No tracks to add")
-    remote_call("queue.add", {"tracks": raw_items}, timeout=15)
-    snap = build_snapshot()
-    snap["addedCount"] = len(raw_items)
-    return snap
+    raw_items = [t for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict)]
+    return enqueue_raw_tracks(raw_items)
 
 
 def load_and_play(params):
@@ -2824,6 +3374,16 @@ def main():
     try:
         if cmd == "snapshot":
             out = build_snapshot()
+        elif cmd == "progress":
+            out = fetch_progress()
+        elif cmd == "seek":
+            if len(args) < 2:
+                raise RuntimeError("usage: seek <seconds>")
+            out = seek_position(float(args[1]))
+        elif cmd == "seek-delta":
+            if len(args) < 2:
+                raise RuntimeError("usage: seek-delta <delta_seconds>")
+            out = seek_delta(float(args[1]))
         elif cmd == "playlists":
             if len(args) < 2:
                 raise RuntimeError("usage: playlists <provider> [--refresh]")
@@ -2926,6 +3486,11 @@ def main():
             if len(args) < 2:
                 raise RuntimeError("usage: unhide-all-playlists <provider>")
             out = unhide_all_playlists(args[1])
+        elif cmd == "hydrate-playlist-art":
+            if len(args) < 2:
+                raise RuntimeError("usage: hydrate-playlist-art <provider> [limit]")
+            lim = int(args[2]) if len(args) >= 3 else 12
+            out = hydrate_playlist_art(args[1], lim)
         elif cmd == "set-playlist-sort":
             if len(args) < 3:
                 raise RuntimeError("usage: set-playlist-sort <provider> <default|name_asc|name_desc|custom>")
@@ -3033,10 +3598,29 @@ def main():
             if len(args) < 2:
                 raise RuntimeError("usage: remove-queue <index>")
             ensure_running()
-            remote_call("queue.remove", {"index": int(args[1])}, timeout=8)
+            rm_idx = int(args[1])
+            ctx = load_context_state()
+            if ctx.get("active") and ctx.get("explicitKeys"):
+                try:
+                    q_res = remote_call("queue.list", {"limit": 250}, timeout=5)
+                    q_items = q_res.get("items") or q_res.get("tracks") or []
+                    for i, item in enumerate(q_items):
+                        item_idx = int(item.get("index")) if isinstance(item, dict) and item.get("index") is not None else i
+                        if item_idx == rm_idx and isinstance(item, dict):
+                            ck = canonical_track_key(item)
+                            exp = list(ctx["explicitKeys"])
+                            if ck in exp:
+                                exp.remove(ck)
+                                ctx["explicitKeys"] = exp
+                                save_context_state(ctx)
+                            break
+                except Exception:
+                    pass
+            remote_call("queue.remove", {"index": rm_idx}, timeout=8)
             out = build_snapshot()
         elif cmd == "clear-queue":
             ensure_running()
+            ctx = load_context_state()
             snap = run_cliamp(["remote", "state"], timeout=4)
             player = snap.get("player") if isinstance(snap.get("player"), dict) else {}
             q_meta = snap.get("queue") if isinstance(snap.get("queue"), dict) else {}
@@ -3048,8 +3632,26 @@ def main():
                 cur_idx = q_res.get("index", -1)
             cur_idx = int(cur_idx) if cur_idx is not None else -1
 
-            if state_str == "playing" and 0 <= cur_idx < len(raw_items):
-                # Keep the currently playing track uninterrupted; remove all other queued tracks top-down
+            if ctx.get("active"):
+                exp_rem = {}
+                for k in (ctx.get("explicitKeys") or []):
+                    exp_rem[k] = exp_rem.get(k, 0) + 1
+                to_remove = []
+                for i, item in enumerate(raw_items):
+                    if not isinstance(item, dict):
+                        continue
+                    item_idx = int(item.get("index")) if item.get("index") is not None else i
+                    if state_str == "playing" and item_idx == cur_idx:
+                        continue
+                    ck = canonical_track_key(item)
+                    if ck and exp_rem.get(ck, 0) > 0:
+                        exp_rem[ck] -= 1
+                        to_remove.append(item_idx)
+                for rm_idx in sorted(to_remove, reverse=True):
+                    remote_call("queue.remove", {"index": rm_idx}, timeout=6)
+                ctx["explicitKeys"] = []
+                save_context_state(ctx)
+            elif state_str == "playing" and 0 <= cur_idx < len(raw_items):
                 cur_item = raw_items[cur_idx]
                 cur_path = str(cur_item.get("path") or "") if isinstance(cur_item, dict) else ""
                 indices = []
@@ -3067,46 +3669,60 @@ def main():
         elif cmd == "play-playlist-track":
             if len(args) < 4:
                 raise RuntimeError("usage: play-playlist-track <provider> <playlist_id> <index>")
-            if str(args[2]).startswith(LOCAL_YT_PREFIX):
+            prov = validate_provider(args[1])
+            pid = str(args[2])
+            idx = int(args[3])
+            hidden_set = get_hidden_set(prov, pid)
+            if pid.startswith(LOCAL_YT_PREFIX):
                 ensure_running()
-                pl = find_yt_playlist(args[2])
-                idx = int(args[3])
-                if not (0 <= idx < len(pl["tracks"])):
-                    raise RuntimeError("Track not found")
-                out = play_raw_track(pl["tracks"][idx])
+                pl = find_yt_playlist(pid)
+                all_raw = [t for t in pl["tracks"][:200] if isinstance(t, dict)]
             else:
-                out = play_single_track(
-                    args[1],
-                    "provider.tracks",
-                    {"provider": validate_provider(args[1]), "playlist": str(args[2])},
-                    int(args[3]),
-                )
+                ensure_running()
+                res = remote_call("provider.tracks", {"provider": prov, "playlist": pid, "limit": 200}, timeout=15)
+                all_raw = [t for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict)]
+            if not (0 <= idx < len(all_raw)):
+                raise RuntimeError("Track not found")
+            clicked_raw = all_raw[idx]
+            visible_raw = []
+            start_idx = 0
+            for i, tr in enumerate(all_raw):
+                if i == idx:
+                    start_idx = len(visible_raw)
+                    visible_raw.append(tr)
+                elif track_identity_key(tr, None) not in hidden_set:
+                    visible_raw.append(tr)
+            out = load_playback_context(f"playlist:{prov}:{pid}", visible_raw, start_idx)
+            top_art = record_playlist_play(prov, pid, clicked_raw)
+            if top_art:
+                out["playlistArtUpdate"] = {"provider": prov, "id": pid, "artUrl": top_art}
         elif cmd == "play-album-track":
             if len(args) < 4:
                 raise RuntimeError("usage: play-album-track <provider> <album_id> <index>")
+            prov = validate_provider(args[1])
             aid = str(args[2])
+            idx = int(args[3])
             if aid.startswith(SPOTIFY_PODCAST_PREFIX) or aid.startswith(YT_PODCAST_PREFIX):
                 ensure_running()
-                eps = fetch_podcast_show_raw_episodes(aid)
-                idx = int(args[3])
+                eps = fetch_podcast_show_raw_episodes(aid)[:100]
                 if not (0 <= idx < len(eps)):
                     raise RuntimeError("Episode not found")
-                out = play_raw_track(eps[idx])
+                out = load_playback_context(f"album:{prov}:{aid}", eps, idx)
             elif aid.startswith(YT_ALBUM_PREFIX):
-                prov = validate_provider(args[1])
                 ensure_running()
                 tracks = fetch_yt_album_tracklist(prov, aid)
-                idx = int(args[3])
                 if not (0 <= idx < len(tracks)):
                     raise RuntimeError("Track not found")
                 out = play_raw_track(resolve_yt_album_raw_track(prov, tracks[idx]))
             else:
-                out = play_single_track(
-                    args[1],
-                    "provider.album_tracks",
-                    {"provider": validate_provider(args[1]), "album": aid},
-                    int(args[3]),
-                )
+                ensure_running()
+                res = remote_call("provider.album_tracks", {"provider": prov, "album": aid, "limit": 200}, timeout=15)
+                all_raw = [t for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict)]
+                if prov == "podcast":
+                    all_raw = sort_podcast_episodes_latest(all_raw)
+                if not (0 <= idx < len(all_raw)):
+                    raise RuntimeError("Track not found")
+                out = load_playback_context(f"album:{prov}:{aid}", all_raw, idx)
         elif cmd == "enqueue-playlist-track":
             if len(args) < 4:
                 raise RuntimeError("usage: enqueue-playlist-track <provider> <playlist_id> <index> [--next]")
@@ -3161,21 +3777,15 @@ def main():
             if pid.startswith(LOCAL_YT_PREFIX):
                 ensure_running()
                 pl = find_yt_playlist(pid)
-                raw_items = [strip_track_index(t) for t in pl["tracks"][:200] if track_identity_key(t, None) not in hidden_set]
-                if not raw_items:
-                    raise RuntimeError("Playlist is empty")
-                remote_call("queue.add", {"tracks": raw_items}, timeout=15)
-                out = build_snapshot()
-                out["addedCount"] = len(raw_items)
+                raw_items = [t for t in pl["tracks"][:200] if isinstance(t, dict) and track_identity_key(t, None) not in hidden_set]
+                out = enqueue_raw_tracks(raw_items)
             elif hidden_set:
                 ensure_running()
                 res = remote_call("provider.tracks", {"provider": prov, "playlist": pid, "limit": 200}, timeout=15)
-                raw_items = [strip_track_index(t) for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict) and track_identity_key(t, None) not in hidden_set]
+                raw_items = [t for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict) and track_identity_key(t, None) not in hidden_set]
                 if not raw_items:
                     raise RuntimeError("No visible tracks to add")
-                remote_call("queue.add", {"tracks": raw_items}, timeout=15)
-                out = build_snapshot()
-                out["addedCount"] = len(raw_items)
+                out = enqueue_raw_tracks(raw_items)
             else:
                 out = enqueue_collection(
                     prov,
@@ -3191,16 +3801,12 @@ def main():
                 raw_items = fetch_podcast_show_raw_episodes(aid)[:50]
                 if not raw_items:
                     raise RuntimeError("No episodes to add")
-                remote_call("queue.add", {"tracks": raw_items}, timeout=15)
-                out = build_snapshot()
-                out["addedCount"] = len(raw_items)
+                out = enqueue_raw_tracks(raw_items)
             elif aid.startswith(YT_ALBUM_PREFIX):
                 prov = validate_provider(args[1])
                 ensure_running()
                 raw_items = resolve_yt_album_tracks_batch(prov, aid)
-                remote_call("queue.add", {"tracks": raw_items}, timeout=15)
-                out = build_snapshot()
-                out["addedCount"] = len(raw_items)
+                out = enqueue_raw_tracks(raw_items)
             else:
                 out = enqueue_collection(
                     args[1],
@@ -3259,66 +3865,47 @@ def main():
                 raise RuntimeError("usage: play-playlist <provider> <playlist_id> [index]")
             prov = validate_provider(args[1])
             pid = str(args[2])
+            start_idx = int(args[3]) if len(args) >= 4 and args[3] != "" else 0
             hidden_set = get_hidden_set(prov, pid)
             if pid.startswith(LOCAL_YT_PREFIX):
                 ensure_running()
                 pl = find_yt_playlist(pid)
-                raw_items = [strip_track_index(t) for t in pl["tracks"][:200] if track_identity_key(t, None) not in hidden_set]
-                if not raw_items:
-                    raise RuntimeError("Playlist is empty")
-                save_quickplay_path("")
-                remote_call("queue.clear", {}, timeout=8)
-                remote_call("queue.add", {"tracks": raw_items, "play": True}, timeout=15)
-                if len(args) >= 4 and args[3] != "" and int(args[3]) > 0:
-                    remote_call("queue.play", {"index": int(args[3])}, timeout=8)
-                out = build_snapshot()
-            elif hidden_set:
+                raw_items = [t for t in pl["tracks"][:200] if isinstance(t, dict) and track_identity_key(t, None) not in hidden_set]
+            else:
                 ensure_running()
                 res = remote_call("provider.tracks", {"provider": prov, "playlist": pid, "limit": 200}, timeout=15)
-                raw_items = [strip_track_index(t) for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict) and track_identity_key(t, None) not in hidden_set]
-                if not raw_items:
-                    raise RuntimeError("No visible tracks to play")
-                save_quickplay_path("")
-                remote_call("queue.clear", {}, timeout=8)
-                remote_call("queue.add", {"tracks": raw_items, "play": True}, timeout=15)
-                if len(args) >= 4 and args[3] != "" and int(args[3]) > 0:
-                    remote_call("queue.play", {"index": int(args[3])}, timeout=8)
-                out = build_snapshot()
-            else:
-                params = {"provider": prov, "playlist": pid}
-                if len(args) >= 4 and args[3] != "":
-                    params["index"] = int(args[3])
-                out = load_and_play(params)
+                raw_items = [t for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict) and track_identity_key(t, None) not in hidden_set]
+            if not raw_items:
+                raise RuntimeError("No visible tracks to play")
+            out = load_playback_context(f"playlist:{prov}:{pid}", raw_items, start_idx)
+            top_art = record_playlist_play(prov, pid, raw_items[max(0, min(len(raw_items) - 1, start_idx))])
+            if top_art:
+                out["playlistArtUpdate"] = {"provider": prov, "id": pid, "artUrl": top_art}
         elif cmd == "play-album":
             if len(args) < 3:
                 raise RuntimeError("usage: play-album <provider> <album_id> [index]")
+            prov = validate_provider(args[1])
             aid = str(args[2])
+            start_idx = int(args[3]) if len(args) >= 4 and args[3] != "" else 0
             if aid.startswith(SPOTIFY_PODCAST_PREFIX) or aid.startswith(YT_PODCAST_PREFIX):
                 ensure_running()
-                raw_items = fetch_podcast_show_raw_episodes(aid)[:50]
+                raw_items = fetch_podcast_show_raw_episodes(aid)[:100]
                 if not raw_items:
                     raise RuntimeError("No episodes to play")
-                save_quickplay_path("")
-                remote_call("queue.clear", {}, timeout=8)
-                remote_call("queue.add", {"tracks": raw_items, "play": True}, timeout=15)
-                if len(args) >= 4 and args[3] != "" and int(args[3]) > 0:
-                    remote_call("queue.play", {"index": int(args[3])}, timeout=8)
-                out = build_snapshot()
+                out = load_playback_context(f"album:{prov}:{aid}", raw_items, start_idx)
             elif aid.startswith(YT_ALBUM_PREFIX):
-                prov = validate_provider(args[1])
                 ensure_running()
                 raw_items = resolve_yt_album_tracks_batch(prov, aid)
-                save_quickplay_path("")
-                remote_call("queue.clear", {}, timeout=8)
-                remote_call("queue.add", {"tracks": raw_items, "play": True}, timeout=15)
-                if len(args) >= 4 and args[3] != "" and int(args[3]) > 0:
-                    remote_call("queue.play", {"index": int(args[3])}, timeout=8)
-                out = build_snapshot()
+                out = load_playback_context(f"album:{prov}:{aid}", raw_items, start_idx)
             else:
-                params = {"provider": args[1], "album": aid}
-                if len(args) >= 4 and args[3] != "":
-                    params["index"] = int(args[3])
-                out = load_and_play(params)
+                ensure_running()
+                res = remote_call("provider.album_tracks", {"provider": prov, "album": aid, "limit": 200}, timeout=15)
+                raw_items = [t for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict)]
+                if prov == "podcast":
+                    raw_items = sort_podcast_episodes_latest(raw_items)
+                if not raw_items:
+                    raise RuntimeError("No tracks to play")
+                out = load_playback_context(f"album:{prov}:{aid}", raw_items, start_idx)
         elif cmd in ("toggle", "next", "prev", "play", "pause"):
             ensure_running()
             remote_call(f"player.{cmd}", {}, timeout=6)

@@ -368,20 +368,55 @@ BarWidget {
         }
       }
 
-      Text {
-        textFormat: Text.PlainText
-        text: root.isPlaying ? "\u{F03E4}" : "\u{F040A}"
+      Item {
+        id: barPlayWrap
+        readonly property int coreSize: Math.max(Commons.Style.space(18), Math.min(Commons.Style.space(22), root.barSize - Commons.Style.space(6)))
+        width: coreSize + Commons.Style.space(4)
+        height: coreSize + Commons.Style.space(4)
         anchors.verticalCenter: parent.verticalCenter
-        color: playHover.containsMouse
-          ? Commons.Color.accent
-          : (root.hasMedia ? root.barForeground : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.38))
-        font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
-        font.pixelSize: Commons.Style.font.body + 2
+
+        // Soft illuminated accent halo ring
+        Rectangle {
+          anchors.centerIn: parent
+          width: parent.width
+          height: parent.height
+          radius: width / 2
+          color: Qt.rgba(
+            Commons.Color.accent.r,
+            Commons.Color.accent.g,
+            Commons.Color.accent.b,
+            playHover.containsMouse ? 0.42 : (root.isPlaying ? 0.34 : (root.hasMedia ? 0.24 : 0.14))
+          )
+          Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
+        }
+
+        // Solid illuminated accent circular button
+        Rectangle {
+          anchors.centerIn: parent
+          width: barPlayWrap.coreSize
+          height: barPlayWrap.coreSize
+          radius: width / 2
+          color: playHover.containsMouse
+            ? Qt.lighter(Commons.Color.accent, 1.12)
+            : (root.hasMedia
+                ? Commons.Color.accent
+                : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45))
+          Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
+
+          Text {
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: root.isPlaying ? "\u{F03E4}" : "\u{F040A}"
+            color: Commons.Color.background
+            font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.bodySmall + 1
+          }
+        }
 
         MouseArea {
           id: playHover
           anchors.fill: parent
-          anchors.margins: -Commons.Style.space(4)
+          anchors.margins: -Commons.Style.space(2)
           hoverEnabled: true
           cursorShape: root.hasMedia ? Qt.PointingHandCursor : Qt.ArrowCursor
           onClicked: if (root.activePlayer) root.activePlayer.togglePlaying()
@@ -564,20 +599,53 @@ BarWidget {
       color: Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.18)
     }
 
-    Text {
-      textFormat: Text.PlainText
-      text: root.isPlaying ? "\u{F03E4}" : "\u{F040A}"
+    Item {
+      id: verticalPlayWrap
+      readonly property int coreSize: Math.max(Commons.Style.space(18), Math.min(Commons.Style.space(22), root.barSize - Commons.Style.space(6)))
+      width: coreSize + Commons.Style.space(4)
+      height: coreSize + Commons.Style.space(4)
       anchors.horizontalCenter: parent.horizontalCenter
-      color: verticalPlayHover.containsMouse || root.popupOpen
-        ? Commons.Color.accent
-        : (root.hasMedia ? root.barForeground : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.45))
-      font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
-      font.pixelSize: Commons.Style.font.body + 2
+
+      Rectangle {
+        anchors.centerIn: parent
+        width: parent.width
+        height: parent.height
+        radius: width / 2
+        color: Qt.rgba(
+          Commons.Color.accent.r,
+          Commons.Color.accent.g,
+          Commons.Color.accent.b,
+          verticalPlayHover.containsMouse || root.popupOpen ? 0.42 : (root.isPlaying ? 0.34 : (root.hasMedia ? 0.24 : 0.14))
+        )
+        Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
+      }
+
+      Rectangle {
+        anchors.centerIn: parent
+        width: verticalPlayWrap.coreSize
+        height: verticalPlayWrap.coreSize
+        radius: width / 2
+        color: verticalPlayHover.containsMouse || root.popupOpen
+          ? Qt.lighter(Commons.Color.accent, 1.12)
+          : (root.hasMedia
+              ? Commons.Color.accent
+              : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45))
+        Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
+
+        Text {
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: root.isPlaying ? "\u{F03E4}" : "\u{F040A}"
+          color: Commons.Color.background
+          font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
+          font.pixelSize: Commons.Style.font.bodySmall + 1
+        }
+      }
 
       MouseArea {
         id: verticalPlayHover
         anchors.fill: parent
-        anchors.margins: -Commons.Style.space(4)
+        anchors.margins: -Commons.Style.space(2)
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor

@@ -38,6 +38,12 @@ KeyboardPanel {
   property bool shuffleOn: false
   property string repeatMode: "Off"
   property var queueItems: []
+  property real trackPosition: 0
+  property real trackDuration: 0
+  property bool trackSeekable: false
+  property bool seekingDrag: false
+  property real seekPreviewPos: 0
+  property int progressTickCount: 0
 
   // Active top tab: "queue" or an enabled cliamp provider id
   property string activeTab: "queue"
@@ -211,7 +217,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F04AC}",
+        icon: "\u{F0411}",
         label: popup.tr("menu.playNext", "Play next"),
         danger: false,
         action: "play-next-queue",
@@ -260,7 +266,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F04AC}",
+        icon: "\u{F0411}",
         label: popup.tr("menu.playNext", "Play next"),
         danger: false,
         action: "enqueue-drill-track",
@@ -268,7 +274,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F0415}",
+        icon: "\u{F0412}",
         label: popup.tr("menu.addToQueue", "Add to queue"),
         danger: false,
         action: "enqueue-drill-track",
@@ -299,7 +305,7 @@ KeyboardPanel {
       if (popup.canCreatePlaylist) {
         items.push({
           kind: "action",
-          icon: "\u{F0CB8}",
+          icon: "\u{F075A}",
           label: popup.tr("menu.addToPlaylist", "Add to playlist…"),
           danger: false,
           action: "pick-playlist-for-track",
@@ -369,7 +375,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F04AC}",
+        icon: "\u{F0411}",
         label: popup.tr("menu.playNext", "Play next"),
         danger: false,
         action: "enqueue-search-track",
@@ -377,7 +383,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F0415}",
+        icon: "\u{F0412}",
         label: popup.tr("menu.addToQueue", "Add to queue"),
         danger: false,
         action: "enqueue-search-track",
@@ -386,7 +392,7 @@ KeyboardPanel {
       if (popup.canCreatePlaylist) {
         items.push({
           kind: "action",
-          icon: "\u{F0CB8}",
+          icon: "\u{F075A}",
           label: popup.tr("menu.addToPlaylist", "Add to playlist…"),
           danger: false,
           action: "pick-playlist-for-track",
@@ -416,7 +422,7 @@ KeyboardPanel {
         if (sPodId !== "" && popup.isPodcastSaved(sPodId)) {
           items.push({
             kind: "action",
-            icon: "\u{F0156}",
+            icon: "\u{F0A7A}",
             label: popup.tr("menu.removePodcast", "Remove from Podcasts"),
             danger: true,
             action: "remove-podcast",
@@ -457,7 +463,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F04AC}",
+        icon: "\u{F0411}",
         label: popup.tr("menu.playNext", "Play next"),
         danger: false,
         action: "enqueue-saved-podcast",
@@ -465,7 +471,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F0415}",
+        icon: "\u{F0412}",
         label: popup.tr("menu.addToQueue", "Add to queue"),
         danger: false,
         action: "enqueue-saved-podcast",
@@ -483,7 +489,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F04BA}",
+        icon: "\uF160",
         label: popup.tr("menu.sortPodcasts", "Sort podcasts…"),
         danger: false,
         action: "open-playlist-sort-submenu",
@@ -492,7 +498,7 @@ KeyboardPanel {
       items.push({ kind: "separator" })
       items.push({
         kind: "action",
-        icon: "\u{F0156}",
+        icon: "\u{F0A7A}",
         label: popup.tr("menu.removePodcast", "Remove from Podcasts"),
         danger: true,
         action: "remove-podcast",
@@ -520,7 +526,7 @@ KeyboardPanel {
       })
       items.push({
         kind: "action",
-        icon: "\u{F0415}",
+        icon: "\u{F0412}",
         label: popup.tr("menu.addAllToQueue", "Add all to queue"),
         danger: false,
         action: "enqueue-collection",
@@ -540,7 +546,7 @@ KeyboardPanel {
       if (rowKind === "playlist" && !popup.inDrillDown && !popup.searchActive && popup.activeTab !== "podcast") {
         items.push({
           kind: "action",
-          icon: "\u{F04BA}",
+          icon: "\uF160",
           label: popup.tr("menu.sortPlaylists", "Sort playlists…"),
           danger: false,
           action: "open-playlist-sort-submenu",
@@ -549,7 +555,7 @@ KeyboardPanel {
       } else if (popup.activeTab === "podcast" && !popup.inDrillDown && !popup.searchActive) {
         items.push({
           kind: "action",
-          icon: "\u{F04BA}",
+          icon: "\uF160",
           label: popup.tr("menu.sortPodcasts", "Sort podcasts…"),
           danger: false,
           action: "open-playlist-sort-submenu",
@@ -562,7 +568,7 @@ KeyboardPanel {
           if (cid !== "" && popup.isPodcastSaved(cid)) {
             items.push({
               kind: "action",
-              icon: "\u{F0156}",
+              icon: "\u{F0A7A}",
               label: popup.tr("menu.removePodcast", "Remove from Podcasts"),
               danger: true,
               action: "remove-podcast",
@@ -581,7 +587,7 @@ KeyboardPanel {
         } else {
           items.push({
             kind: "action",
-            icon: "\u{F0156}",
+            icon: "\u{F0A7A}",
             label: popup.tr("menu.removePodcast", "Remove from Podcasts"),
             danger: true,
             action: "remove-podcast",
@@ -626,7 +632,7 @@ KeyboardPanel {
         if (!!rowData.canDelete) {
           items.push({
             kind: "action",
-            icon: "\u{F0156}",
+            icon: "\u{F0A7A}",
             label: popup.tr("menu.deletePlaylist", "Delete playlist"),
             danger: true,
             action: "delete-playlist",
@@ -658,10 +664,8 @@ KeyboardPanel {
 
   function playlistSortIcon(mode) {
     var m = String(mode || "default")
-    if (m === "name_asc") return "\u{F04BB}"
-    if (m === "name_desc") return "\u{F10D1}"
-    if (m === "custom") return "\u{F04E2}"
-    return "\u{F04BA}"
+    if (m === "name_desc") return "\uF161"
+    return "\uF160"
   }
 
   function buildPlaylistSortMenuItems(prov) {
@@ -673,7 +677,7 @@ KeyboardPanel {
       { kind: "header", label: isPod ? popup.tr("menu.sortPodcastsHeader", "Sort podcasts") : popup.tr("menu.sortPlaylistsHeader", "Sort playlists") },
       {
         kind: "action",
-        icon: curMode === "default" ? "\u{F012C}" : "\u{F04BA}",
+        icon: curMode === "default" ? "\u{F012C}" : "\uF160",
         label: isPod ? popup.tr("sort.defaultPodcast", "By creator (default)") : popup.tr("sort.default", "Default order"),
         active: curMode === "default",
         danger: false,
@@ -682,7 +686,7 @@ KeyboardPanel {
       },
       {
         kind: "action",
-        icon: curMode === "name_asc" ? "\u{F012C}" : "\u{F04BB}",
+        icon: curMode === "name_asc" ? "\u{F012C}" : "\uF160",
         label: popup.tr("sort.nameAsc", "Name (A–Z)"),
         active: curMode === "name_asc",
         danger: false,
@@ -691,7 +695,7 @@ KeyboardPanel {
       },
       {
         kind: "action",
-        icon: curMode === "name_desc" ? "\u{F012C}" : "\u{F10D1}",
+        icon: curMode === "name_desc" ? "\u{F012C}" : "\uF161",
         label: popup.tr("sort.nameDesc", "Name (Z–A)"),
         active: curMode === "name_desc",
         danger: false,
@@ -984,6 +988,33 @@ KeyboardPanel {
   readonly property string shownArtist: snapArtist !== "" ? snapArtist : mprisArtist
   readonly property string shownAlbum: snapAlbum !== "" ? snapAlbum : mprisAlbum
   readonly property string shownArtUrl: snapArtUrl !== "" ? snapArtUrl : mprisArtUrl
+  readonly property bool showProgressBar: trackDuration > 0 && shownTitle !== ""
+  readonly property real displayedPosition: {
+    var raw = seekingDrag ? seekPreviewPos : trackPosition
+    if (trackDuration > 0) return Math.max(0, Math.min(trackDuration, raw))
+    return Math.max(0, raw)
+  }
+
+  function fmtTime(secs) {
+    var total = Math.max(0, Math.floor(Number(secs) || 0))
+    var h = Math.floor(total / 3600)
+    var m = Math.floor((total % 3600) / 60)
+    var s = total % 60
+    var sStr = s < 10 ? ("0" + s) : String(s)
+    if (h > 0) {
+      var mStr = m < 10 ? ("0" + m) : String(m)
+      return h + ":" + mStr + ":" + sStr
+    }
+    return m + ":" + sStr
+  }
+
+  function seekTo(seconds) {
+    if (!trackSeekable || trackDuration <= 0) return
+    var target = Math.max(0, Math.min(trackDuration, Number(seconds) || 0))
+    trackPosition = target
+    errorText = ""
+    runCtl("seek", "seek", ["seek", String(Math.round(target * 100) / 100)])
+  }
   readonly property string drillAlbumArt: {
     if (drillMode !== "album" || !drillTracks || drillTracks.length === 0) return ""
     for (var i = 0; i < drillTracks.length; i++) {
@@ -1003,7 +1034,7 @@ KeyboardPanel {
   readonly property bool showSearchBar: isSearchTab && !inDrillDown
   readonly property bool showCreateBar: canCreatePlaylist && creatingPlaylist && !inDrillDown
   readonly property bool searchActive: isSearchTab && searchQuery !== "" && searchProvider === activeTab
-  readonly property bool showPodcastFilter: activeTab === "podcast" && searchActive && !inDrillDown
+  readonly property bool showPodcastFilter: activeTab === "podcast" && !inDrillDown
 
   onMprisTitleChanged: {
     if (popup.open && mprisTitle !== "" && mprisTitle !== snapTitle && !ctlProc.running) {
@@ -1056,6 +1087,16 @@ KeyboardPanel {
       if (navSubTab === "albums") return navAlbums || []
     }
     var rawPlaylists = playlistsByProvider[activeTab] || []
+    if (activeTab === "podcast" && podcastSearchFilter !== "all") {
+      var podFiltered = []
+      for (var pf = 0; pf < rawPlaylists.length; pf++) {
+        var pe = rawPlaylists[pf]
+        if (pe && String(pe.source || pe.provider || "podcast") === podcastSearchFilter) {
+          podFiltered.push(pe)
+        }
+      }
+      return podFiltered
+    }
     if (canHidePlaylists && !showHiddenPlaylists) {
       var visPl = []
       for (var k = 0; k < rawPlaylists.length; k++) {
@@ -1123,6 +1164,7 @@ KeyboardPanel {
 
   function runCtl(kind, tag, args) {
     if (ctlProc.running) {
+      if (kind === "progress") return
       pendingOp = { kind: kind, tag: tag, args: args }
       return
     }
@@ -1130,9 +1172,19 @@ KeyboardPanel {
     runningTag = tag
     stdoutBuf = ""
     if (kind === "snapshot" || kind === "action") loadingSnap = true
-    else loadingList = true
+    else if (kind !== "progress" && kind !== "seek") loadingList = true
     ctlProc.command = ["python3", "-I", ctlScript].concat(args)
     ctlProc.running = true
+  }
+
+  function applyProgress(obj) {
+    if (obj.state !== undefined) playState = String(obj.state || "stopped")
+    if (obj.duration !== undefined && obj.duration !== null) trackDuration = Math.max(0, Number(obj.duration) || 0)
+    if (obj.seekable !== undefined) trackSeekable = !!obj.seekable
+    if (!seekingDrag && obj.position !== undefined && obj.position !== null) {
+      var p = Math.max(0, Number(obj.position) || 0)
+      trackPosition = trackDuration > 0 ? Math.min(trackDuration, p) : p
+    }
   }
 
   function applySnapshot(obj) {
@@ -1145,6 +1197,11 @@ KeyboardPanel {
     shuffleOn = !!obj.shuffle
     repeatMode = String(obj.repeat || "Off")
     queueItems = Array.isArray(obj.queue) ? obj.queue : []
+    applyProgress(obj)
+    progressTickCount = 0
+    if (obj.playlistArtUpdate && obj.playlistArtUpdate.provider && obj.playlistArtUpdate.id && obj.playlistArtUpdate.artUrl) {
+      updatePlaylistArt(String(obj.playlistArtUpdate.provider), String(obj.playlistArtUpdate.id), String(obj.playlistArtUpdate.artUrl))
+    }
 
     if (Array.isArray(obj.availableProviders) && obj.availableProviders.length > 0) {
       availableProviders = obj.availableProviders
@@ -1315,6 +1372,54 @@ KeyboardPanel {
     runCtl("playlists", "create:" + activeTab, ["create-playlist", activeTab, pname])
   }
 
+  function updatePlaylistArt(prov, pid, artUrl) {
+    var url = String(artUrl || "")
+    if (!prov || !pid || url === "") return
+    var m = ({})
+    m[pid] = url
+    updatePlaylistArtBatch(prov, m)
+  }
+
+  function updatePlaylistArtBatch(prov, artMap) {
+    if (!prov || !artMap) return
+    var list = playlistsByProvider[prov]
+    if (!Array.isArray(list) || list.length === 0) return
+    var changed = false
+    var updated = list.slice()
+    for (var i = 0; i < updated.length; i++) {
+      var item = updated[i]
+      if (!item || !item.id) continue
+      var pid = String(item.id)
+      var newUrl = artMap[pid] ? String(artMap[pid]) : ""
+      if (newUrl !== "" && String(item.artUrl || "") !== newUrl) {
+        updated[i] = Object.assign({}, item, { artUrl: newUrl })
+        changed = true
+      }
+    }
+    if (changed) {
+      var nextMap = Object.assign({}, playlistsByProvider)
+      nextMap[prov] = updated
+      playlistsByProvider = nextMap
+    }
+  }
+
+  property string artHydrateBuf: ""
+  property string artHydrateProvider: ""
+  property string pendingArtHydrateProvider: ""
+
+  function startPlaylistArtHydrate(prov) {
+    var p = String(prov || "")
+    if (!p || p === "queue" || p === "podcast" || !popup.open) return
+    if (artHydrateProc.running) {
+      pendingArtHydrateProvider = p
+      return
+    }
+    artHydrateBuf = ""
+    artHydrateProvider = p
+    artHydrateProc.command = ["python3", "-I", ctlScript, "hydrate-playlist-art", p, "12"]
+    artHydrateProc.running = true
+  }
+
   function deletePlaylist(provider, playlistId, name) {
     errorText = ""
     pendingToastTitle = String(name || "")
@@ -1448,7 +1553,7 @@ KeyboardPanel {
     if (s === "ytmusic" || s === "yt music" || s === "youtube" || s === "yt" || s.indexOf("yt-") === 0) return "\u{F05C3}"
     if (s === "navidrome") return "\u{F05EE}"
     if (s === "rss") return "\u{F046B}"
-    if (s === "podcast") return "\u{F099F}"
+    if (s === "podcast") return "\u{F036C}"
     if (s === "local") return "\u{F1359}"
     if (s === "radio" || s === "cliamp") return "\u{F043B}"
     if (s === "queue") return "\u{F0411}"
@@ -1729,12 +1834,14 @@ KeyboardPanel {
     if (!open) {
       closeContextMenu()
       hideTip(null)
+      seekingDrag = false
       if (typeof listContainer !== "undefined" && listContainer) listContainer.endDrag(false)
       searchDebounceTimer.stop()
       cancelCreatePlaylist()
     }
     if (open) {
       tabPickedByUser = false
+      progressTickCount = 0
       errorText = ""
       runCtl("snapshot", "snap", ["snapshot"])
     }
@@ -1744,20 +1851,21 @@ KeyboardPanel {
   readonly property int listDesiredHeight: {
     var n = currentListModel ? currentListModel.length : 0
     if (n === 0) return Commons.Style.space(76)
-    var rowH = Commons.Style.space(46)
-    return Math.min(Commons.Style.space(300), n * rowH + Commons.Style.space(4))
+    var rowH = Commons.Style.space(50)
+    return Math.min(Commons.Style.space(304), n * rowH + Commons.Style.space(4))
   }
   readonly property int targetWidth: popup.fittedContentWidth(Commons.Style.space(536))
   readonly property int headerHeight: Commons.Style.space(
-    116
-    + (inDrillDown ? 40 : 0)
+    144
+    + (showProgressBar ? 22 : 0)
+    + (inDrillDown ? 44 : 0)
     + (showNavSubTabs ? 40 : 0)
-    + (showSearchBar ? 40 : 0)
+    + (showSearchBar ? 42 : 0)
     + (showCreateBar ? 40 : 0)
     + (showPodcastFilter ? 36 : 0)
   )
   readonly property int targetHeight: popup.cappedContentHeight(
-    Math.min(Commons.Style.space((showNavSubTabs || showPodcastFilter || showCreateBar) && showSearchBar ? 524 : 496), headerHeight + listDesiredHeight + Commons.Style.space(28))
+    Math.min(Commons.Style.space(((showNavSubTabs || showPodcastFilter || showCreateBar) && showSearchBar ? 560 : 532) + (showProgressBar ? 22 : 0)), headerHeight + listDesiredHeight + Commons.Style.space(28))
   )
 
   padding: 0
@@ -1807,6 +1915,59 @@ KeyboardPanel {
       onTriggered: popup.toastText = ""
     }
 
+    Timer {
+      id: progressTickTimer
+      interval: 1000
+      repeat: true
+      running: popup.open && popup.isPlaying && !popup.seekingDrag
+      onTriggered: {
+        if (popup.trackDuration > 0) {
+          popup.trackPosition = Math.min(popup.trackDuration, popup.trackPosition + 1)
+        }
+        popup.progressTickCount += 1
+        var syncEvery = (popup.trackDuration <= 0 || !popup.trackSeekable) ? 2 : 5
+        if (popup.progressTickCount >= syncEvery || (popup.trackDuration > 0 && popup.trackPosition >= popup.trackDuration)) {
+          popup.progressTickCount = 0
+          if (!ctlProc.running) popup.runCtl("progress", "prog", ["progress"])
+        }
+      }
+    }
+
+    // Background playlist artwork hydrator (never blocks user interactions or spins refresh)
+    Process {
+      id: artHydrateProc
+      running: false
+      stdout: SplitParser {
+        splitMarker: "\n"
+        onRead: function(line) { popup.artHydrateBuf += line }
+      }
+      onExited: {
+        var raw = popup.artHydrateBuf.trim()
+        var prov = popup.artHydrateProvider
+        popup.artHydrateBuf = ""
+        popup.artHydrateProvider = ""
+        var keepGoing = false
+        if (raw !== "") {
+          try {
+            var obj = JSON.parse(raw)
+            if (obj && obj.ok && obj.artMap) {
+              popup.updatePlaylistArtBatch(prov, obj.artMap)
+              if (Number(obj.remaining || 0) > 0 && popup.open && popup.activeTab === prov) {
+                keepGoing = true
+              }
+            }
+          } catch (e) {}
+        }
+        if (popup.pendingArtHydrateProvider !== "") {
+          var nextP = popup.pendingArtHydrateProvider
+          popup.pendingArtHydrateProvider = ""
+          if (popup.open) popup.startPlaylistArtHydrate(nextP)
+        } else if (keepGoing) {
+          popup.startPlaylistArtHydrate(prov)
+        }
+      }
+    }
+
     Process {
       id: ctlProc
       running: false
@@ -1833,12 +1994,14 @@ KeyboardPanel {
               popup.errorText = String(obj.error || "Cliamp unavailable")
             } else {
               popup.errorText = ""
-              if (kind === "snapshot" || kind === "action") {
+              if (kind === "progress" || kind === "seek") {
+                popup.applyProgress(obj)
+                if (kind === "progress" && obj.title && String(obj.title) !== "" && String(obj.title) !== popup.snapTitle) {
+                  popup.runCtl("snapshot", "snap", ["snapshot"])
+                }
+              } else if (kind === "snapshot" || kind === "action") {
                 popup.applySnapshot(obj)
-                if (tag === "play-source") {
-                  popup.clearDrill()
-                  popup.activeTab = "queue"
-                } else if (tag === "remove-queue") {
+                if (tag === "remove-queue") {
                   var removedTitle = popup.pendingToastTitle
                   popup.pendingToastTitle = ""
                   popup.showToast(
@@ -1931,6 +2094,9 @@ KeyboardPanel {
                   if (provKey === popup.activeTab && Number(obj.hiddenCount || 0) === 0) {
                     popup.showHiddenPlaylists = false
                   }
+                }
+                if (obj.needsArtHydrate && popup.open) {
+                  popup.startPlaylistArtHydrate(provKey)
                 }
                 if (tag === "podcast-add") {
                   var addedPod = String(obj.addedTitle || popup.pendingToastTitle || "")
@@ -2054,6 +2220,9 @@ KeyboardPanel {
                   popup.drillHiddenCount = Number(obj.hiddenCount || 0)
                   if (popup.drillHiddenCount === 0) popup.showHiddenTracks = false
                 }
+                if (kind === "tracks" && obj.topArtUrl && obj.provider && obj.playlist) {
+                  popup.updatePlaylistArt(String(obj.provider), String(obj.playlist), String(obj.topArtUrl))
+                }
               } else if (kind === "search") {
                 popup.searching = false
                 if (tag === popup.searchProvider + "\n" + popup.searchQuery) {
@@ -2096,15 +2265,15 @@ KeyboardPanel {
       anchors.margins: Commons.Style.space(14)
       spacing: Commons.Style.space(10)
 
-      // 1. Now-Playing Header
+      // 1. Now-Playing Header (+ Interactive Seek / Progress Bar beside large artwork, matching preview-podcasts_v2)
       Rectangle {
         id: nowPlayingHeader
         width: parent.width
-        height: Commons.Style.space(64)
-        radius: Commons.Style.cornerRadius
-        color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+        height: popup.showProgressBar ? Commons.Style.space(116) : Commons.Style.space(94)
+        radius: Commons.Style.cornerRadius + 2
+        color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.055)
         border.width: 1
-        border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
+        border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.11)
 
         MouseArea {
           anchors.fill: parent
@@ -2124,36 +2293,37 @@ KeyboardPanel {
         }
 
         Row {
+          id: headerTopRow
           anchors.fill: parent
-          anchors.leftMargin: Commons.Style.space(10)
-          anchors.rightMargin: Commons.Style.space(10)
-          spacing: Commons.Style.space(10)
+          anchors.leftMargin: Commons.Style.space(12)
+          anchors.rightMargin: Commons.Style.space(12)
+          spacing: Commons.Style.space(14)
 
           AlbumArt {
             id: headerArt
-            width: Commons.Style.space(46)
-            height: Commons.Style.space(46)
+            width: Commons.Style.space(78)
+            height: Commons.Style.space(78)
             anchors.verticalCenter: parent.verticalCenter
             artUrl: popup.shownArtUrl
             activeLoad: popup.visible
-            cornerRadius: Math.min(Commons.Style.cornerRadius, Commons.Style.space(8))
+            cornerRadius: Math.min(Commons.Style.cornerRadius + 2, Commons.Style.space(10))
             fallbackBackground: popup.isPlaying
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
               : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
             fallbackIcon: popup.isPlaying ? "\u{F075A}" : "\u{F0387}"
             fallbackIconColor: popup.isPlaying ? Commons.Color.accent : Commons.Color.popups.text
-            fallbackIconSize: Commons.Style.font.subtitle + 2
+            fallbackIconSize: Commons.Style.font.subtitle + 8
             borderWidth: 1
             borderColor: popup.isPlaying
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.48)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
             cacheImage: false
           }
 
           Column {
-            width: Math.max(Commons.Style.space(80), parent.width - headerArt.width - headerControls.implicitWidth - Commons.Style.space(20))
+            width: Math.max(Commons.Style.space(120), parent.width - headerArt.width - Commons.Style.space(14))
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Commons.Style.space(1)
+            spacing: Commons.Style.space(3)
 
             Text {
               width: parent.width
@@ -2162,159 +2332,333 @@ KeyboardPanel {
               text: popup.shownTitle !== "" ? popup.shownTitle : popup.tr("status.ready", "Nothing playing")
               color: Commons.Color.popups.text
               font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.body
+              font.pixelSize: Commons.Style.font.body + 1
               font.bold: true
             }
+
             Text {
               width: parent.width
               textFormat: Text.PlainText
               elide: Text.ElideRight
-              text: popup.shownArtist !== ""
-                ? popup.shownArtist
-                : (popup.shownTitle !== "" ? popup.tr("app.name", "Cliamp") : popup.tr("status.pickPrompt", "Pick a playlist or album"))
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.68)
-              font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.bodySmall
-            }
-            Text {
-              width: parent.width
-              visible: popup.shownAlbum !== ""
-              textFormat: Text.PlainText
-              elide: Text.ElideRight
-              text: popup.shownAlbum
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.48)
+              text: {
+                if (popup.shownArtist !== "" && popup.shownAlbum !== "" && popup.shownAlbum !== popup.shownArtist) {
+                  return popup.shownArtist + " · " + popup.shownAlbum
+                }
+                if (popup.shownArtist !== "") return popup.shownArtist
+                if (popup.shownAlbum !== "") return popup.shownAlbum
+                return popup.shownTitle !== "" ? popup.tr("app.name", "Cliamp") : popup.tr("status.pickPrompt", "Pick a playlist or album")
+              }
+              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
               font.family: Commons.Style.font.family
               font.pixelSize: Commons.Style.font.caption
             }
-          }
 
-          Row {
-            id: headerControls
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Commons.Style.space(6)
-            LayoutMirroring.enabled: false
-            LayoutMirroring.childrenInherit: true
+            Row {
+              id: headerControls
+              spacing: Commons.Style.space(8)
+              topPadding: Commons.Style.space(2)
+              LayoutMirroring.enabled: false
+              LayoutMirroring.childrenInherit: true
 
-            Rectangle {
-              id: prevBtn
-              width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
-              anchors.verticalCenter: parent.verticalCenter
-              color: prevBtnArea.containsMouse
-                ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                : "transparent"
-              Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: "\u{F04AE}"
-                color: Commons.Color.popups.text
-                font.family: Commons.Style.font.family
-                font.pixelSize: Commons.Style.font.body
+              Rectangle {
+                id: prevBtn
+                width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
+                anchors.verticalCenter: parent.verticalCenter
+                color: prevBtnArea.containsMouse
+                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  : "transparent"
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "\u{F04AE}"
+                  color: prevBtnArea.containsMouse
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.body
+                }
+                MouseArea {
+                  id: prevBtnArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onEntered: popup.showTip(prevBtn, popup.tr("tooltip.prev", "Previous track"))
+                  onExited: popup.hideTip(prevBtn)
+                  onClicked: {
+                    popup.hideTip(prevBtn)
+                    popup.runCtl("action", "prev", ["prev"])
+                  }
+                }
               }
-              MouseArea {
-                id: prevBtnArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onEntered: popup.showTip(prevBtn, popup.tr("tooltip.prev", "Previous track"))
-                onExited: popup.hideTip(prevBtn)
-                onClicked: {
-                  popup.hideTip(prevBtn)
-                  popup.runCtl("action", "prev", ["prev"])
+
+              // Glowing theme-accent circular Play / Pause button
+              Item {
+                id: playBtnWrap
+                width: Commons.Style.space(32)
+                height: Commons.Style.space(32)
+                anchors.verticalCenter: parent.verticalCenter
+
+                Rectangle {
+                  anchors.centerIn: parent
+                  width: parent.width
+                  height: parent.height
+                  radius: width / 2
+                  color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, playBtnArea.containsMouse ? 0.34 : 0.22)
+                }
+
+                Rectangle {
+                  id: playBtn
+                  anchors.centerIn: parent
+                  width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
+                  color: playBtnArea.containsMouse
+                    ? Qt.lighter(Commons.Color.accent, 1.12)
+                    : Commons.Color.accent
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: popup.isPlaying ? "\u{F03E4}" : "\u{F040A}"
+                    color: Commons.Color.background
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.body
+                  }
+                  MouseArea {
+                    id: playBtnArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: popup.showTip(playBtn, popup.isPlaying ? popup.tr("tooltip.pause", "Pause") : popup.tr("tooltip.play", "Play"))
+                    onExited: popup.hideTip(playBtn)
+                    onClicked: {
+                      popup.hideTip(playBtn)
+                      popup.runCtl("action", "toggle", ["toggle"])
+                    }
+                  }
+                }
+              }
+
+              Rectangle {
+                id: nextBtn
+                width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
+                anchors.verticalCenter: parent.verticalCenter
+                color: nextBtnArea.containsMouse
+                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  : "transparent"
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "\u{F04AD}"
+                  color: nextBtnArea.containsMouse
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.body
+                }
+                MouseArea {
+                  id: nextBtnArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onEntered: popup.showTip(nextBtn, popup.tr("tooltip.next", "Next track"))
+                  onExited: popup.hideTip(nextBtn)
+                  onClicked: {
+                    popup.hideTip(nextBtn)
+                    popup.runCtl("action", "next", ["next"])
+                  }
+                }
+              }
+
+              Rectangle {
+                width: 1
+                height: Commons.Style.space(14)
+                anchors.verticalCenter: parent.verticalCenter
+                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+              }
+
+              Rectangle {
+                id: tuiBtn
+                width: Commons.Style.space(26); height: Commons.Style.space(26); radius: Commons.Style.space(6)
+                anchors.verticalCenter: parent.verticalCenter
+                color: tuiBtnArea.containsMouse
+                  ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
+                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+                border.width: 1
+                border.color: tuiBtnArea.containsMouse
+                  ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
+                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "\u{F018D}"
+                  color: tuiBtnArea.containsMouse
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.bodySmall
+                }
+                MouseArea {
+                  id: tuiBtnArea
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onEntered: popup.showTip(tuiBtn, popup.tr("tooltip.openTui", "Open Cliamp window"))
+                  onExited: popup.hideTip(tuiBtn)
+                  onClicked: {
+                    popup.hideTip(tuiBtn)
+                    popup.openFullTui()
+                  }
                 }
               }
             }
 
-            Rectangle {
-              id: playBtn
-              width: Commons.Style.space(32); height: Commons.Style.space(32); radius: width / 2
-              anchors.verticalCenter: parent.verticalCenter
-              color: playBtnArea.containsMouse
-                ? Qt.lighter(Commons.Color.accent, 1.1)
-                : Commons.Color.accent
-              Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: popup.isPlaying ? "\u{F03E4}" : "\u{F040A}"
-                color: Commons.Color.background
-                font.family: Commons.Style.font.family
-                font.pixelSize: Commons.Style.font.body + 1
-              }
-              MouseArea {
-                id: playBtnArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onEntered: popup.showTip(playBtn, popup.isPlaying ? popup.tr("tooltip.pause", "Pause") : popup.tr("tooltip.play", "Play"))
-                onExited: popup.hideTip(playBtn)
-                onClicked: {
-                  popup.hideTip(playBtn)
-                  popup.runCtl("action", "toggle", ["toggle"])
+            // Interactive Seek / Progress Bar right beneath controls, beside large artwork (matching preview-podcasts_v2)
+            Item {
+              id: progressBarRow
+              visible: popup.showProgressBar
+              width: parent.width
+              height: visible ? Commons.Style.space(28) : 0
+
+              readonly property real ratio: popup.trackDuration > 0
+                ? Math.max(0, Math.min(1, popup.displayedPosition / popup.trackDuration))
+                : 0
+              readonly property int wheelStep: popup.trackDuration >= 900 ? 15 : 5
+
+              Item {
+                id: seekTrackArea
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.topMargin: Commons.Style.space(2)
+                height: Commons.Style.space(14)
+
+                readonly property bool activeHover: (seekMouse.containsMouse || popup.seekingDrag) && popup.trackSeekable
+
+                Rectangle {
+                  id: seekRail
+                  anchors.left: parent.left
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  height: seekTrackArea.activeHover ? Commons.Style.space(5) : Commons.Style.space(4)
+                  radius: height / 2
+                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                  Behavior on height { NumberAnimation { duration: Commons.Style.duration(90) } }
+
+                  Rectangle {
+                    id: seekFill
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: Math.max(0, Math.min(parent.width, parent.width * progressBarRow.ratio))
+                    radius: parent.radius
+                    color: Commons.Color.accent
+                  }
+                }
+
+                Rectangle {
+                  id: seekThumbHalo
+                  visible: popup.trackSeekable
+                  width: seekTrackArea.activeHover ? Commons.Style.space(16) : Commons.Style.space(12)
+                  height: width
+                  radius: width / 2
+                  x: Math.max(-2, Math.min(seekTrackArea.width - width + 2, seekRail.width * progressBarRow.ratio - width / 2))
+                  anchors.verticalCenter: parent.verticalCenter
+                  color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, seekTrackArea.activeHover ? 0.34 : 0.20)
+
+                  Rectangle {
+                    id: seekThumb
+                    anchors.centerIn: parent
+                    width: seekTrackArea.activeHover ? Commons.Style.space(10) : Commons.Style.space(8)
+                    height: width
+                    radius: width / 2
+                    color: Commons.Color.accent
+                    border.width: 1
+                    border.color: Commons.Color.popups.background
+
+                    Behavior on width { NumberAnimation { duration: Commons.Style.duration(90) } }
+                  }
+
+                  Behavior on width { NumberAnimation { duration: Commons.Style.duration(90) } }
+                }
+
+                MouseArea {
+                  id: seekMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  preventStealing: true
+                  cursorShape: popup.trackSeekable ? Qt.PointingHandCursor : Qt.ArrowCursor
+
+                  function posForX(mx) {
+                    if (popup.trackDuration <= 0 || width <= 0) return 0
+                    return Math.max(0, Math.min(popup.trackDuration, (mx / width) * popup.trackDuration))
+                  }
+
+                  onEntered: {
+                    if (popup.trackSeekable && !popup.seekingDrag) {
+                      popup.showTip(
+                        seekTrackArea,
+                        popup.tr("tooltip.seekBar", "Click or drag to seek · Scroll ±%1s").arg(progressBarRow.wheelStep)
+                      )
+                    }
+                  }
+                  onExited: popup.hideTip(seekTrackArea)
+
+                  onPressed: function(mouse) {
+                    if (!popup.trackSeekable || mouse.button !== Qt.LeftButton) return
+                    popup.hideTip(seekTrackArea)
+                    popup.seekingDrag = true
+                    popup.seekPreviewPos = posForX(mouse.x)
+                  }
+
+                  onPositionChanged: function(mouse) {
+                    if (!popup.seekingDrag) return
+                    popup.seekPreviewPos = posForX(mouse.x)
+                  }
+
+                  onReleased: function(mouse) {
+                    if (mouse.button !== Qt.LeftButton || !popup.seekingDrag) return
+                    var target = posForX(mouse.x)
+                    popup.seekingDrag = false
+                    popup.seekTo(target)
+                  }
+
+                  onCanceled: {
+                    popup.seekingDrag = false
+                  }
+
+                  onWheel: function(wheel) {
+                    if (!popup.trackSeekable || popup.trackDuration <= 0) return
+                    var delta = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.angleDelta.x
+                    if (delta === 0) return
+                    var step = delta > 0 ? progressBarRow.wheelStep : -progressBarRow.wheelStep
+                    popup.seekTo(popup.trackPosition + step)
+                    wheel.accepted = true
+                  }
                 }
               }
-            }
 
-            Rectangle {
-              id: nextBtn
-              width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
-              anchors.verticalCenter: parent.verticalCenter
-              color: nextBtnArea.containsMouse
-                ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                : "transparent"
               Text {
-                anchors.centerIn: parent
+                id: posLabel
+                anchors.left: parent.left
+                anchors.bottom: parent.bottom
                 textFormat: Text.PlainText
-                text: "\u{F04AD}"
-                color: Commons.Color.popups.text
+                text: popup.fmtTime(popup.displayedPosition)
+                color: popup.seekingDrag
+                  ? Commons.Color.accent
+                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.58)
                 font.family: Commons.Style.font.family
-                font.pixelSize: Commons.Style.font.body
+                font.pixelSize: Commons.Style.font.caption - 1
+                font.bold: popup.seekingDrag
               }
-              MouseArea {
-                id: nextBtnArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onEntered: popup.showTip(nextBtn, popup.tr("tooltip.next", "Next track"))
-                onExited: popup.hideTip(nextBtn)
-                onClicked: {
-                  popup.hideTip(nextBtn)
-                  popup.runCtl("action", "next", ["next"])
-                }
-              }
-            }
 
-            Rectangle {
-              width: 1
-              height: Commons.Style.space(16)
-              anchors.verticalCenter: parent.verticalCenter
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-            }
-
-            Rectangle {
-              id: tuiBtn
-              width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
-              anchors.verticalCenter: parent.verticalCenter
-              color: tuiBtnArea.containsMouse
-                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
               Text {
-                anchors.centerIn: parent
+                id: durLabel
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
                 textFormat: Text.PlainText
-                text: "\u{F018D}"
-                color: tuiBtnArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text
+                text: popup.fmtTime(popup.trackDuration)
+                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
                 font.family: Commons.Style.font.family
-                font.pixelSize: Commons.Style.font.bodySmall
-              }
-              MouseArea {
-                id: tuiBtnArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onEntered: popup.showTip(tuiBtn, popup.tr("tooltip.openTui", "Open Cliamp window"))
-                onExited: popup.hideTip(tuiBtn)
-                onClicked: {
-                  popup.hideTip(tuiBtn)
-                  popup.openFullTui()
-                }
+                font.pixelSize: Commons.Style.font.caption - 1
               }
             }
           }
@@ -2953,15 +3297,18 @@ KeyboardPanel {
         }
       }
 
-      // 3b. Drill-Down Header (Back pill + Title + Play All pill when inside playlist/album)
+      // 3b. Drill-Down Header (Back pill + Title + Play All pill + subtle divider)
       Item {
         visible: popup.inDrillDown
         width: parent.width
-        height: visible ? Commons.Style.space(30) : 0
+        height: visible ? Commons.Style.space(34) : 0
 
         Row {
-          anchors.fill: parent
-          spacing: Commons.Style.space(8)
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          height: Commons.Style.space(28)
+          spacing: Commons.Style.space(10)
 
           Rectangle {
             id: backBtn
@@ -2970,8 +3317,12 @@ KeyboardPanel {
             radius: Commons.Style.cornerRadius
             anchors.verticalCenter: parent.verticalCenter
             color: backArea.containsMouse
-              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+            border.width: 1
+            border.color: backArea.containsMouse
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
 
             Row {
               id: backRow
@@ -3010,12 +3361,12 @@ KeyboardPanel {
           AlbumArt {
             id: drillArt
             visible: popup.drillMode === "album" && popup.drillAlbumArt !== ""
-            width: visible ? Commons.Style.space(26) : 0
-            height: Commons.Style.space(26)
+            width: visible ? Commons.Style.space(30) : 0
+            height: Commons.Style.space(30)
             anchors.verticalCenter: parent.verticalCenter
             artUrl: popup.drillAlbumArt
             activeLoad: popup.visible && visible
-            cornerRadius: Commons.Style.space(5)
+            cornerRadius: Commons.Style.space(6)
             fallbackIcon: "\u{F0025}"
             fallbackIconColor: Commons.Color.accent
             fallbackIconSize: Commons.Style.font.bodySmall
@@ -3165,14 +3516,22 @@ KeyboardPanel {
             }
           }
         }
+
+        Rectangle {
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          height: 1
+          color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.11)
+        }
       }
 
-      // 3c. Search Bar (+ Sort & New Playlist buttons)
+      // 3c. Search Bar (+ Hidden, Sort & New Playlist buttons, theme-matched)
       Item {
         id: searchBarRow
         visible: popup.showSearchBar
         width: parent.width
-        height: visible ? Commons.Style.space(30) : 0
+        height: visible ? Commons.Style.space(32) : 0
 
         Rectangle {
           id: searchBar
@@ -3191,8 +3550,8 @@ KeyboardPanel {
             : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
           border.width: 1
           border.color: searchInput.activeFocus
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.62)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.68)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
 
           MouseArea {
             anchors.fill: parent
@@ -3357,22 +3716,22 @@ KeyboardPanel {
           anchors.rightMargin: (sortPlaylistsBtn.visible || newPlaylistBtn.visible) ? Commons.Style.space(6) : 0
           anchors.top: parent.top
           anchors.bottom: parent.bottom
-          width: visible ? hiddenPlToggleRow.implicitWidth + Commons.Style.space(14) : 0
+          width: visible ? Math.max(Commons.Style.space(52), hiddenPlToggleRow.implicitWidth + Commons.Style.space(22)) : 0
           radius: Commons.Style.cornerRadius
           color: popup.showHiddenPlaylists
             ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
             : (hiddenPlToggleArea.containsMouse
-                ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
                 : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
           border.width: 1
           border.color: (popup.showHiddenPlaylists || hiddenPlToggleArea.containsMouse)
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
 
           Row {
             id: hiddenPlToggleRow
             anchors.centerIn: parent
-            spacing: Commons.Style.space(4)
+            spacing: Commons.Style.space(6)
             Text {
               textFormat: Text.PlainText
               text: popup.showHiddenPlaylists ? "\u{F0208}" : "\u{F0209}"
@@ -3439,31 +3798,51 @@ KeyboardPanel {
           id: sortPlaylistsBtn
           visible: popup.canSortPlaylists
           readonly property bool sortActive: popup.currentPlaylistSortMode !== "default"
+          readonly property bool showSortLabel: !newPlaylistBtn.visible
           anchors.right: newPlaylistBtn.visible ? newPlaylistBtn.left : parent.right
           anchors.rightMargin: newPlaylistBtn.visible ? Commons.Style.space(6) : 0
           anchors.top: parent.top
           anchors.bottom: parent.bottom
-          width: visible ? Commons.Style.space(30) : 0
+          width: visible ? (showSortLabel ? Math.max(Commons.Style.space(82), sortBtnRow.implicitWidth + Commons.Style.space(26)) : Commons.Style.space(48)) : 0
           radius: Commons.Style.cornerRadius
           color: sortActive
             ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
             : (sortPlArea.containsMouse
-                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
+                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
                 : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
           border.width: 1
           border.color: (sortActive || sortPlArea.containsMouse)
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
 
-          Text {
+          Row {
+            id: sortBtnRow
             anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: popup.playlistSortIcon(popup.currentPlaylistSortMode)
-            color: (sortPlaylistsBtn.sortActive || sortPlArea.containsMouse)
-              ? Commons.Color.accent
-              : Commons.Color.popups.text
-            font.family: Commons.Style.font.family
-            font.pixelSize: Commons.Style.font.bodySmall
+            spacing: Commons.Style.space(6)
+
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: popup.playlistSortIcon(popup.currentPlaylistSortMode)
+              color: (sortPlaylistsBtn.sortActive || sortPlArea.containsMouse)
+                ? Commons.Color.accent
+                : Commons.Color.popups.text
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.body
+            }
+
+            Text {
+              visible: sortPlaylistsBtn.showSortLabel
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: popup.tr("action.sort", "Sort")
+              color: (sortPlaylistsBtn.sortActive || sortPlArea.containsMouse)
+                ? Commons.Color.accent
+                : Commons.Color.popups.text
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.bodySmall
+              font.bold: sortPlaylistsBtn.sortActive
+            }
           }
 
           MouseArea {
@@ -3493,17 +3872,17 @@ KeyboardPanel {
           anchors.right: parent.right
           anchors.top: parent.top
           anchors.bottom: parent.bottom
-          width: visible ? Commons.Style.space(30) : 0
+          width: visible ? Commons.Style.space(32) : 0
           radius: Commons.Style.cornerRadius
           color: popup.creatingPlaylist
             ? Commons.Color.accent
             : (newPlArea.containsMouse
-                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
                 : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
           border.width: 1
           border.color: (popup.creatingPlaylist || newPlArea.containsMouse)
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.60)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
 
           Text {
             anchors.centerIn: parent
@@ -3671,30 +4050,34 @@ KeyboardPanel {
               readonly property string pfColor: modelData.id === "podcast"
                 ? popup.sourceBrandColor("rss")
                 : (modelData.id !== "all" ? popup.sourceBrandColor(modelData.id) : "")
-              width: pfRow.implicitWidth + Commons.Style.space(16)
-              height: Commons.Style.space(24)
-              radius: Commons.Style.cornerRadius
+              width: pfRow.implicitWidth + Commons.Style.space(18)
+              height: Commons.Style.space(26)
+              radius: height / 2
               color: selected
-                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                ? Commons.Color.accent
                 : (pfHover.containsMouse
-                    ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04))
-              border.width: selected ? 1 : 0
-              border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
+                    ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05))
+              border.width: 1
+              border.color: selected
+                ? Commons.Color.accent
+                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
 
               Row {
                 id: pfRow
                 anchors.centerIn: parent
-                spacing: Commons.Style.space(4)
+                spacing: Commons.Style.space(5)
 
                 Text {
                   visible: pfIcon !== ""
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: pfIcon
-                  color: pfColor !== "" ? pfColor : (selected ? Commons.Color.accent : Commons.Color.popups.text)
+                  color: selected
+                    ? Commons.Color.background
+                    : (pfColor !== "" ? pfColor : Commons.Color.popups.text)
                   font.family: Commons.Style.font.family
-                  font.pixelSize: Commons.Style.font.caption + 1
+                  font.pixelSize: Commons.Style.font.caption + 2
                 }
 
                 Text {
@@ -3702,7 +4085,7 @@ KeyboardPanel {
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: modelData.label
-                  color: selected ? Commons.Color.accent : Commons.Color.popups.text
+                  color: selected ? Commons.Color.background : Commons.Color.popups.text
                   font.family: Commons.Style.font.family
                   font.pixelSize: Commons.Style.font.caption
                   font.bold: selected
@@ -3726,38 +4109,79 @@ KeyboardPanel {
         id: listContainer
         width: parent.width
         height: popup.listDesiredHeight
-        clip: true
+        clip: false
 
         property bool dragActive: false
+        property bool dragSettling: false
+        property bool dragLifted: false
         property int dragSourceIdx: -1
         property int dragTargetIdx: -1
         property real dragPointerY: 0
-        property real dragOffsetY: Commons.Style.space(21)
+        property real dragOffsetY: Commons.Style.space(23)
+        property real dragDropY: 0
+        property int pendingCommitFrom: -1
+        property int pendingCommitTo: -1
+        property string pendingCommitProvider: ""
         property string dragTitle: ""
         property string dragMeta: ""
         property string dragArtUrl: ""
-        readonly property real rowPitch: Commons.Style.space(46)
+        readonly property real rowPitch: Commons.Style.space(50)
 
         function updateDragTarget(pointerY) {
+          if (dragSettling) return
           var clampedY = Math.max(0, Math.min(height, pointerY))
           dragPointerY = clampedY
           var count = listView.count
           if (count <= 0) return
-          var ghostCenterContentY = listView.contentY + (clampedY - dragOffsetY) + Commons.Style.space(21)
+          var ghostCenterContentY = listView.contentY + (clampedY - dragOffsetY) + Commons.Style.space(23)
           var idx = Math.floor(ghostCenterContentY / rowPitch)
           dragTargetIdx = Math.max(0, Math.min(count - 1, idx))
         }
 
         function endDrag(commit) {
           dragAutoScrollTimer.stop()
-          var wasActive = dragActive
+          if (!commit || !dragActive) {
+            dropSettleTimer.stop()
+            dragActive = false
+            dragSettling = false
+            dragLifted = false
+            dragSourceIdx = -1
+            dragTargetIdx = -1
+            pendingCommitFrom = -1
+            pendingCommitTo = -1
+            pendingCommitProvider = ""
+            return
+          }
           var from = dragSourceIdx
           var to = dragTargetIdx
-          dragActive = false
-          dragSourceIdx = -1
-          dragTargetIdx = -1
-          if (wasActive && commit && from >= 0 && to >= 0 && from !== to) {
-            popup.reorderPlaylist(popup.activeTab, from, to)
+          dragDropY = Math.max(0, Math.min(height - Commons.Style.space(46), to * rowPitch - listView.contentY))
+          pendingCommitFrom = from
+          pendingCommitTo = to
+          pendingCommitProvider = popup.activeTab
+          dragSettling = true
+          dragLifted = false
+          dropSettleTimer.restart()
+        }
+
+        Timer {
+          id: dropSettleTimer
+          interval: Commons.Style.duration(160)
+          repeat: false
+          onTriggered: {
+            var prov = listContainer.pendingCommitProvider
+            var from = listContainer.pendingCommitFrom
+            var to = listContainer.pendingCommitTo
+            listContainer.dragActive = false
+            listContainer.dragSettling = false
+            listContainer.dragLifted = false
+            listContainer.dragSourceIdx = -1
+            listContainer.dragTargetIdx = -1
+            listContainer.pendingCommitFrom = -1
+            listContainer.pendingCommitTo = -1
+            listContainer.pendingCommitProvider = ""
+            if (from >= 0 && to >= 0 && from !== to && prov !== "") {
+              popup.reorderPlaylist(prov, from, to)
+            }
           }
         }
 
@@ -3765,9 +4189,9 @@ KeyboardPanel {
           id: dragAutoScrollTimer
           interval: 16
           repeat: true
-          running: listContainer.dragActive
+          running: listContainer.dragActive && !listContainer.dragSettling
           onTriggered: {
-            if (!listContainer.dragActive) return
+            if (!listContainer.dragActive || listContainer.dragSettling) return
             var maxY = Math.max(0, listView.contentHeight - listView.height)
             if (maxY <= 0) return
             var edge = Commons.Style.space(36)
@@ -3831,7 +4255,7 @@ KeyboardPanel {
             readonly property bool isTrackRow: rowKind === "track"
             readonly property bool isHiddenTrack: isTrackRow && !!modelData.hidden
             readonly property bool isHiddenPlaylist: rowKind === "playlist" && popup.canHidePlaylists && !!modelData.hidden
-            readonly property bool rowDraggable: popup.canSortPlaylists && (rowKind === "playlist" || popup.activeTab === "podcast")
+            readonly property bool rowDraggable: popup.canSortPlaylists && (rowKind === "playlist" || (popup.activeTab === "podcast" && popup.podcastSearchFilter === "all"))
             readonly property bool isBeingDragged: listContainer.dragActive && listContainer.dragSourceIdx === index
             readonly property real dragShiftY: {
               if (!listContainer.dragActive || isBeingDragged) return 0
@@ -3847,20 +4271,24 @@ KeyboardPanel {
             readonly property bool podcastSaved: hasPodcastSave && popup.isPodcastSaved(String(modelData.id || ""))
             readonly property bool isCurrentTrack: popup.activeTab === "queue" && Number(modelData.index) === popup.currentIndex
             readonly property string rowArtUrl: String(modelData.artUrl || "")
-            readonly property bool showRowArt: rowArtUrl !== "" && !(isTrackRow && popup.drillMode === "album")
+            readonly property bool showRowArt: (rowArtUrl !== "" || rowKind === "playlist" || rowKind === "artist") && !(isTrackRow && popup.drillMode === "album")
 
             ListView.delayRemove: isBeingDragged
             width: listView.width
-            height: Commons.Style.space(42)
+            height: Commons.Style.space(46)
             radius: Commons.Style.cornerRadius
             opacity: isBeingDragged ? 0.18 : ((isHiddenTrack || isHiddenPlaylist) ? 0.55 : 1.0)
             color: isCurrentTrack
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
               : ((rowArea.containsMouse || dragHandleArea.containsMouse) && !listContainer.dragActive
-                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
-                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.035))
-            border.width: isCurrentTrack ? 1 : 0
-            border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.48)
+                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
+                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04))
+            border.width: 1
+            border.color: isCurrentTrack
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+              : ((rowArea.containsMouse || dragHandleArea.containsMouse) && !listContainer.dragActive
+                  ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
+                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09))
 
             transform: Translate {
               y: rowDelegate.dragShiftY
@@ -3911,100 +4339,34 @@ KeyboardPanel {
 
             Row {
               anchors.fill: parent
-              anchors.leftMargin: showRowArt ? Commons.Style.space(8) : Commons.Style.space(12)
+              anchors.leftMargin: rowDelegate.rowDraggable ? Commons.Style.space(6) : (showRowArt ? Commons.Style.space(8) : Commons.Style.space(12))
               anchors.rightMargin: Commons.Style.space(10)
-              spacing: Commons.Style.space(10)
+              spacing: Commons.Style.space(8)
 
-              // Left artwork thumbnail (for tracks/collections with art) or glyph / track number
+              // Dedicated left drag-to-reorder handle (right beside the playlist/podcast album artwork)
               Item {
-                id: leftSlot
-                width: showRowArt ? Commons.Style.space(30) : Commons.Style.space(22)
-                height: showRowArt ? Commons.Style.space(30) : Commons.Style.space(22)
+                id: dragGripSlot
+                visible: rowDelegate.rowDraggable
+                width: visible ? Commons.Style.space(14) : 0
+                height: parent.height
                 anchors.verticalCenter: parent.verticalCenter
 
-                AlbumArt {
-                  anchors.fill: parent
-                  visible: showRowArt
-                  artUrl: rowArtUrl
-                  activeLoad: popup.visible && showRowArt
-                  cornerRadius: Commons.Style.space(5)
-                  fallbackBackground: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
-                  fallbackIcon: isTrackRow ? "\u{F0387}" : (rowKind === "album" ? "\u{F0025}" : "\u{F0CB8}")
-                  fallbackIconColor: isCurrentTrack || !isTrackRow
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.55)
-                  fallbackIconSize: Commons.Style.font.bodySmall
-                  borderWidth: 1
-                  borderColor: isCurrentTrack
-                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
-                }
-
-                // Active-track accent overlay on top of the thumbnail
-                Rectangle {
-                  anchors.fill: parent
-                  visible: showRowArt && isCurrentTrack
-                  radius: Commons.Style.space(5)
-                  color: Qt.rgba(0, 0, 0, 0.48)
-
-                  Text {
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    text: "\u{F057E}"
-                    color: Commons.Color.accent
-                    font.family: Commons.Style.font.family
-                    font.pixelSize: Commons.Style.font.body
-                    font.bold: true
-                  }
-                }
-
                 Text {
-                  anchors.fill: parent
-                  visible: !showRowArt && !(rowDelegate.rowDraggable && dragHandleArea.containsMouse && !listContainer.dragActive)
-                  horizontalAlignment: Text.AlignHCenter
-                  verticalAlignment: Text.AlignVCenter
+                  anchors.centerIn: parent
                   textFormat: Text.PlainText
-                  text: {
-                    if (isCurrentTrack) return "\u{F057E}"
-                    if (isTrackRow) return Commons.I18n.formatNumber((popup.activeTab === "queue" ? index : Number(modelData.index)) + 1)
-                    if (rowKind === "artist") return "\u{F0004}"
-                    if (rowKind === "album") return "\u{F0025}"
-                    return "\u{F0CB8}"
-                  }
-                  color: isCurrentTrack || !isTrackRow
+                  text: "\u{F01DD}"
+                  color: (dragHandleArea.containsMouse || rowDelegate.isBeingDragged)
                     ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.36)
                   font.family: Commons.Style.font.family
-                  font.pixelSize: isTrackRow && !isCurrentTrack ? Commons.Style.font.bodySmall : Commons.Style.font.body
-                  font.bold: isCurrentTrack
+                  font.pixelSize: Commons.Style.font.body
                 }
 
-                // Hover drag-handle overlay on the left graphic for draggable playlists
-                Rectangle {
-                  anchors.fill: parent
-                  visible: rowDelegate.rowDraggable && dragHandleArea.containsMouse && !listContainer.dragActive
-                  radius: Commons.Style.space(5)
-                  color: showRowArt
-                    ? Qt.rgba(0, 0, 0, 0.58)
-                    : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-                  border.width: 1
-                  border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-
-                  Text {
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    text: "\u{F01DD}"
-                    color: Commons.Color.accent
-                    font.family: Commons.Style.font.family
-                    font.pixelSize: Commons.Style.font.body
-                  }
-                }
-
-                // Dedicated drag handle MouseArea on the left graphic (rest of row stays scrollable)
                 MouseArea {
                   id: dragHandleArea
                   anchors.fill: parent
-                  anchors.margins: -Commons.Style.space(4)
+                  anchors.leftMargin: -Commons.Style.space(6)
+                  anchors.rightMargin: -Commons.Style.space(3)
                   enabled: rowDelegate.rowDraggable
                   acceptedButtons: Qt.LeftButton | Qt.RightButton
                   hoverEnabled: true
@@ -4019,17 +4381,18 @@ KeyboardPanel {
                   onEntered: {
                     if (rowDelegate.rowDraggable && !listContainer.dragActive) {
                       popup.showTip(
-                        leftSlot,
+                        dragGripSlot,
                         popup.activeTab === "podcast"
                           ? popup.tr("tooltip.dragPodcast", "Drag to reorder podcast")
                           : popup.tr("tooltip.dragPlaylist", "Drag to reorder playlist")
                       )
                     }
                   }
-                  onExited: popup.hideTip(leftSlot)
+                  onExited: popup.hideTip(dragGripSlot)
 
                   onPressed: function(mouse) {
-                    popup.hideTip(leftSlot)
+                    popup.hideTip(dragGripSlot)
+                    if (listContainer.dragSettling) return
                     if (mouse.button === Qt.RightButton) {
                       leftPressed = false
                       movedIntoDrag = false
@@ -4072,7 +4435,9 @@ KeyboardPanel {
                         }
                       }
                       listContainer.dragArtUrl = rowDelegate.rowArtUrl
+                      listContainer.dragSettling = false
                       listContainer.dragActive = true
+                      listContainer.dragLifted = true
                     }
                     if (movedIntoDrag) {
                       listContainer.updateDragTarget(curY)
@@ -4101,13 +4466,144 @@ KeyboardPanel {
                 }
               }
 
-              // Main label + subtitle
-              Column {
-                width: Math.max(Commons.Style.space(60), parent.width - leftSlot.width - rightSlot.width - Commons.Style.space(20))
+              // Album artwork preview (most-played song art on playlists) or glyph / track number
+              Item {
+                id: leftSlot
+                width: showRowArt ? Commons.Style.space(34) : Commons.Style.space(24)
+                height: showRowArt ? Commons.Style.space(34) : Commons.Style.space(24)
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 0
+
+                AlbumArt {
+                  anchors.fill: parent
+                  visible: showRowArt
+                  artUrl: rowArtUrl
+                  activeLoad: popup.visible && showRowArt
+                  cornerRadius: rowKind === "artist" ? width / 2 : Commons.Style.space(6)
+                  fallbackBackground: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                  fallbackIcon: isTrackRow ? "\u{F0387}" : (rowKind === "artist" ? "\u{F0004}" : (rowKind === "album" ? "\u{F0025}" : "\u{F0CB8}"))
+                  fallbackIconColor: isCurrentTrack || !isTrackRow
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.55)
+                  fallbackIconSize: Commons.Style.font.bodySmall
+                  borderWidth: 1
+                  borderColor: isCurrentTrack
+                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                }
+
+                // Active-track accent overlay on top of the thumbnail
+                Rectangle {
+                  anchors.fill: parent
+                  visible: showRowArt && isCurrentTrack
+                  radius: Commons.Style.space(6)
+                  color: Qt.rgba(0, 0, 0, 0.48)
+
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: "\u{F057E}"
+                    color: Commons.Color.accent
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.body
+                    font.bold: true
+                  }
+                }
 
                 Text {
+                  anchors.fill: parent
+                  visible: !showRowArt
+                  horizontalAlignment: Text.AlignHCenter
+                  verticalAlignment: Text.AlignVCenter
+                  textFormat: Text.PlainText
+                  text: {
+                    if (isCurrentTrack) return "\u{F057E}"
+                    if (isTrackRow) return Commons.I18n.formatNumber((popup.activeTab === "queue" ? index : Number(modelData.index)) + 1)
+                    if (rowKind === "artist") return "\u{F0004}"
+                    if (rowKind === "album") return "\u{F0025}"
+                    return "\u{F0CB8}"
+                  }
+                  color: isCurrentTrack || !isTrackRow
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: isTrackRow && !isCurrentTrack ? Commons.Style.font.bodySmall : Commons.Style.font.body
+                  font.bold: isCurrentTrack
+                }
+              }
+
+              // Main label + subtitle (inline "· N tracks" on playlists, artists & chronological albums)
+              Column {
+                id: labelCol
+                readonly property string rowSubtitle: {
+                  if (isTrackRow) return String(modelData.artist || "")
+                  var cnt = Number(modelData.count)
+                  if (rowKind === "artist") {
+                    var albTxt = cnt >= 0 ? popup.trn("meta.albums", cnt, "%1 albums").arg(Commons.I18n.formatNumber(cnt)) : ""
+                    if (popup.searchActive) {
+                      return albTxt !== "" ? popup.tr("meta.artistLabel", "Artist") + " · " + albTxt : popup.tr("meta.artistLabel", "Artist")
+                    }
+                    return albTxt
+                  }
+                  if (rowKind === "album") {
+                    var parts = []
+                    if (modelData.artist && popup.drillMode !== "artist") parts.push(String(modelData.artist))
+                    if (Number(modelData.year) > 0) parts.push(String(modelData.year))
+                    if (cnt >= 0) parts.push(popup.trn("meta.tracks", cnt, "%1 tracks").arg(Commons.I18n.formatNumber(cnt)))
+                    return parts.join(" · ")
+                  }
+                  if (cnt >= 0) return popup.trn("meta.tracks", cnt, "%1 tracks").arg(Commons.I18n.formatNumber(cnt))
+                  return ""
+                }
+                readonly property bool inlineMetaMode: !isTrackRow
+                  && popup.activeTab !== "podcast"
+                  && (rowKind === "playlist" || rowKind === "artist" || (rowKind === "album" && (popup.drillMode === "artist" || !modelData.artist)))
+
+                width: Math.max(
+                  Commons.Style.space(60),
+                  parent.width
+                    - (dragGripSlot.visible ? dragGripSlot.width + Commons.Style.space(8) : 0)
+                    - leftSlot.width
+                    - rightSlot.width
+                    - Commons.Style.space(16)
+                )
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Commons.Style.space(1)
+
+                Row {
+                  visible: labelCol.inlineMetaMode
+                  width: parent.width
+                  spacing: Commons.Style.space(6)
+
+                  Text {
+                    id: inlineTitleText
+                    width: Math.min(
+                      implicitWidth,
+                      Math.max(Commons.Style.space(48), parent.width - (inlineMetaText.visible ? inlineMetaText.implicitWidth + parent.spacing : 0))
+                    )
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: String(modelData.name || "")
+                    color: Commons.Color.popups.text
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.body
+                    font.bold: true
+                  }
+
+                  Text {
+                    id: inlineMetaText
+                    visible: labelCol.rowSubtitle !== ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "· " + labelCol.rowSubtitle
+                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.56)
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.bodySmall
+                  }
+                }
+
+                Text {
+                  visible: !labelCol.inlineMetaMode
                   width: parent.width
                   textFormat: Text.PlainText
                   elide: Text.ElideRight
@@ -4120,29 +4616,10 @@ KeyboardPanel {
 
                 Text {
                   width: parent.width
-                  visible: text !== ""
+                  visible: !labelCol.inlineMetaMode && labelCol.rowSubtitle !== ""
                   textFormat: Text.PlainText
                   elide: Text.ElideRight
-                  text: {
-                    if (isTrackRow) return String(modelData.artist || "")
-                    var cnt = Number(modelData.count)
-                    if (rowKind === "artist") {
-                      var albTxt = cnt >= 0 ? popup.trn("meta.albums", cnt, "%1 albums").arg(Commons.I18n.formatNumber(cnt)) : ""
-                      if (popup.searchActive) {
-                        return albTxt !== "" ? popup.tr("meta.artistLabel", "Artist") + " · " + albTxt : popup.tr("meta.artistLabel", "Artist")
-                      }
-                      return albTxt
-                    }
-                    if (rowKind === "album") {
-                      var parts = []
-                      if (modelData.artist && popup.drillMode !== "artist") parts.push(String(modelData.artist))
-                      if (Number(modelData.year) > 0) parts.push(String(modelData.year))
-                      if (cnt >= 0) parts.push(popup.trn("meta.tracks", cnt, "%1 tracks").arg(Commons.I18n.formatNumber(cnt)))
-                      return parts.join(" · ")
-                    }
-                    if (cnt >= 0) return popup.trn("meta.tracks", cnt, "%1 tracks").arg(Commons.I18n.formatNumber(cnt))
-                    return ""
-                  }
+                  text: labelCol.rowSubtitle
                   color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.56)
                   font.family: Commons.Style.font.family
                   font.pixelSize: Commons.Style.font.caption
@@ -4288,18 +4765,23 @@ KeyboardPanel {
                   visible: hasQuickPlay
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
-                  width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
+                  width: Commons.Style.space(24); height: Commons.Style.space(24); radius: width / 2
                   color: quickPlayArea.containsMouse
                     ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                  border.width: 1
+                  border.color: quickPlayArea.containsMouse
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
 
                   Text {
                     anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: 1
                     textFormat: Text.PlainText
                     text: "\u{F040A}"
                     color: quickPlayArea.containsMouse ? Commons.Color.background : Commons.Color.accent
                     font.family: Commons.Style.font.family
-                    font.pixelSize: Commons.Style.font.bodySmall
+                    font.pixelSize: Commons.Style.font.body + 3
                   }
 
                   MouseArea {
@@ -4325,96 +4807,146 @@ KeyboardPanel {
           }
         }
 
-        // Floating drag ghost row shown while manually reordering playlists
-        Rectangle {
+        // Floating lifted drag ghost row with soft elevation glow & smooth drop-into-place settle
+        Item {
           id: playlistDragGhost
           visible: listContainer.dragActive
           z: 30
           x: 0
-          y: Math.max(0, Math.min(listContainer.height - height, listContainer.dragPointerY - listContainer.dragOffsetY))
+          y: listContainer.dragSettling
+            ? listContainer.dragDropY
+            : Math.max(0, Math.min(listContainer.height - height, listContainer.dragPointerY - listContainer.dragOffsetY))
           width: listContainer.width
-          height: Commons.Style.space(42)
-          radius: Commons.Style.cornerRadius
-          scale: 1.015
-          color: Qt.rgba(
-            Commons.Color.popups.background.r,
-            Commons.Color.popups.background.g,
-            Commons.Color.popups.background.b,
-            0.97
-          )
-          border.width: 1
-          border.color: Commons.Color.accent
+          height: Commons.Style.space(46)
+          scale: listContainer.dragLifted ? 1.032 : 1.0
 
-          Row {
+          Behavior on y {
+            enabled: listContainer.dragSettling
+            NumberAnimation {
+              duration: Commons.Style.duration(150)
+              easing.type: Easing.OutCubic
+            }
+          }
+
+          Behavior on scale {
+            NumberAnimation {
+              duration: Commons.Style.duration(listContainer.dragLifted ? 140 : 150)
+              easing.type: listContainer.dragLifted ? Easing.OutBack : Easing.OutCubic
+            }
+          }
+
+          // Layered elevated drop shadow (fades in on lift, fades out cleanly on touchdown)
+          Rectangle {
             anchors.fill: parent
-            anchors.leftMargin: listContainer.dragArtUrl !== "" ? Commons.Style.space(8) : Commons.Style.space(12)
-            anchors.rightMargin: Commons.Style.space(12)
-            spacing: Commons.Style.space(10)
+            anchors.leftMargin: -Commons.Style.space(4)
+            anchors.rightMargin: -Commons.Style.space(4)
+            anchors.topMargin: Commons.Style.space(2)
+            anchors.bottomMargin: -Commons.Style.space(8)
+            radius: Commons.Style.cornerRadius + Commons.Style.space(4)
+            color: Qt.rgba(0, 0, 0, listContainer.dragLifted ? 0.36 : 0.0)
+            Behavior on color { ColorAnimation { duration: Commons.Style.duration(150) } }
+          }
 
-            Item {
-              width: listContainer.dragArtUrl !== "" ? Commons.Style.space(30) : Commons.Style.space(22)
-              height: listContainer.dragArtUrl !== "" ? Commons.Style.space(30) : Commons.Style.space(22)
-              anchors.verticalCenter: parent.verticalCenter
+          Rectangle {
+            anchors.fill: parent
+            anchors.margins: -Commons.Style.space(2)
+            radius: Commons.Style.cornerRadius + Commons.Style.space(2)
+            color: Qt.rgba(
+              Commons.Color.accent.r,
+              Commons.Color.accent.g,
+              Commons.Color.accent.b,
+              listContainer.dragLifted ? 0.20 : 0.0
+            )
+            Behavior on color { ColorAnimation { duration: Commons.Style.duration(150) } }
+          }
 
-              AlbumArt {
-                anchors.fill: parent
-                visible: listContainer.dragArtUrl !== ""
-                artUrl: listContainer.dragArtUrl
-                activeLoad: listContainer.dragActive && listContainer.dragArtUrl !== ""
-                cornerRadius: Commons.Style.space(5)
-                fallbackIcon: "\u{F0CB8}"
-                fallbackIconColor: Commons.Color.accent
-                fallbackIconSize: Commons.Style.font.bodySmall
-                borderWidth: 1
-                borderColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.5)
+          Rectangle {
+            anchors.fill: parent
+            radius: Commons.Style.cornerRadius
+            color: Qt.rgba(
+              Commons.Color.popups.background.r,
+              Commons.Color.popups.background.g,
+              Commons.Color.popups.background.b,
+              0.98
+            )
+            border.width: 1
+            border.color: listContainer.dragLifted
+              ? Commons.Color.accent
+              : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45)
+
+            Behavior on border.color { ColorAnimation { duration: Commons.Style.duration(150) } }
+
+            Row {
+              anchors.fill: parent
+              anchors.leftMargin: Commons.Style.space(6)
+              anchors.rightMargin: Commons.Style.space(12)
+              spacing: Commons.Style.space(8)
+
+              Item {
+                width: Commons.Style.space(14)
+                height: parent.height
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "\u{F01DD}"
+                  color: Commons.Color.accent
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.body
+                }
               }
 
-              Text {
-                anchors.centerIn: parent
-                visible: listContainer.dragArtUrl === ""
-                textFormat: Text.PlainText
-                text: "\u{F0CB8}"
-                color: Commons.Color.accent
-                font.family: Commons.Style.font.family
-                font.pixelSize: Commons.Style.font.body
-              }
-            }
+              Item {
+                width: Commons.Style.space(34)
+                height: Commons.Style.space(34)
+                anchors.verticalCenter: parent.verticalCenter
 
-            Column {
-              width: Math.max(Commons.Style.space(60), parent.width - Commons.Style.space(66))
-              anchors.verticalCenter: parent.verticalCenter
-              spacing: 0
-
-              Text {
-                width: parent.width
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                text: listContainer.dragTitle
-                color: Commons.Color.accent
-                font.family: Commons.Style.font.family
-                font.pixelSize: Commons.Style.font.body
-                font.bold: true
+                AlbumArt {
+                  anchors.fill: parent
+                  artUrl: listContainer.dragArtUrl
+                  activeLoad: listContainer.dragActive
+                  cornerRadius: Commons.Style.space(6)
+                  fallbackBackground: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                  fallbackIcon: "\u{F0CB8}"
+                  fallbackIconColor: Commons.Color.accent
+                  fallbackIconSize: Commons.Style.font.bodySmall
+                  borderWidth: 1
+                  borderColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                }
               }
 
-              Text {
-                width: parent.width
-                visible: listContainer.dragMeta !== ""
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                text: listContainer.dragMeta
-                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
-                font.family: Commons.Style.font.family
-                font.pixelSize: Commons.Style.font.caption
-              }
-            }
+              Row {
+                width: Math.max(Commons.Style.space(60), parent.width - Commons.Style.space(66))
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Commons.Style.space(6)
 
-            Text {
-              anchors.verticalCenter: parent.verticalCenter
-              textFormat: Text.PlainText
-              text: "\u{F01DD}"
-              color: Commons.Color.accent
-              font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.body
+                Text {
+                  width: Math.min(
+                    implicitWidth,
+                    Math.max(Commons.Style.space(48), parent.width - (ghostMetaText.visible ? ghostMetaText.implicitWidth + parent.spacing : 0))
+                  )
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  elide: Text.ElideRight
+                  text: listContainer.dragTitle
+                  color: Commons.Color.accent
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.body
+                  font.bold: true
+                }
+
+                Text {
+                  id: ghostMetaText
+                  visible: listContainer.dragMeta !== ""
+                  anchors.verticalCenter: parent.verticalCenter
+                  textFormat: Text.PlainText
+                  text: "· " + listContainer.dragMeta
+                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.bodySmall
+                }
+              }
             }
           }
         }
@@ -4597,7 +5129,7 @@ KeyboardPanel {
                     spacing: Commons.Style.space(8)
 
                     Text {
-                      width: Commons.Style.space(16)
+                      width: Commons.Style.space(18)
                       horizontalAlignment: Text.AlignHCenter
                       anchors.verticalCenter: parent.verticalCenter
                       textFormat: Text.PlainText
@@ -4608,7 +5140,7 @@ KeyboardPanel {
                             ? String(menuEntry.modelData.iconColor)
                             : ((menuActionArea.containsMouse || menuEntry.modelData.active) ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78)))
                       font.family: Commons.Style.font.family
-                      font.pixelSize: Commons.Style.font.bodySmall + 1
+                      font.pixelSize: Commons.Style.font.body
                     }
 
                     Text {
