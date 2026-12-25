@@ -1,0 +1,67 @@
+# Cliamp Visualizer & Switcher (`io.github.zfrench661.cliamp`)
+
+An Omarchy shell bar widget (`omarchy-shell` / Quickshell) featuring a live PipeWire/Pulse "Rain" FFT audio visualizer, MPRIS transport controls, scrolling now-playing track info, and a scrollable popup switcher for [cliamp](https://github.com/bjarneo/cliamp) queues, playlists, artists, and albums across Spotify, Local, Navidrome, Radio, and YT Music.
+
+## Features
+
+- **Live Rain EQ visualizer** powered by `parec` (`@DEFAULT_MONITOR@`) and a lightweight Python/NumPy FFT stream — pauses automatically when the bar is hidden, locked, or covered by a fullscreen window.
+- **Horizontal & vertical bar support** (`top`, `bottom`, `left`, `right`) with `fixedEdge`-aware alignment and transparent bar contrast via `bar.barForeground`.
+- **MPRIS transport & marquee** right in the bar (Previous / Play-Pause / Next, mouse wheel to skip, left-click to open the popup, right-click to open the Cliamp TUI).
+- **Scrollable Cliamp popup switcher** with horizontal tab scrolling (mouse wheel, trackpad swipe, drag, and `<` / `>` arrow buttons), Queue / Spotify / Local / Navidrome (Artists / Albums / Playlists) / Radio / YT Music browsing, shuffle, repeat, and refresh.
+
+## Dependencies
+
+- Omarchy 4.5 / 4.6+ (`omarchy-shell`)
+- `cliamp` (with remote IPC enabled)
+- `python3` and `python-numpy`
+- `parec` (from `libpulse` / `pipewire-pulse`)
+- Optional: `~/.local/bin/cliamp-open` (falls back to `omarchy-launch-tui --title=cliamp cliamp`)
+
+## Installation
+
+### Via Omarchy CLI (recommended)
+
+```bash
+omarchy plugin add https://github.com/zfrench661/omarchy-cliamp --enable
+omarchy bar put io.github.zfrench661.cliamp --section left
+```
+
+### Manual install
+
+```bash
+git clone https://github.com/zfrench661/omarchy-cliamp ~/.config/omarchy/plugins/io.github.zfrench661.cliamp
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.zfrench661.cliamp
+omarchy-shell shell rescanPlugins
+omarchy plugin enable io.github.zfrench661.cliamp
+omarchy bar put io.github.zfrench661.cliamp --section left
+```
+
+## Usage
+
+- **Left-click** the visualizer or track label: open/close the Cliamp switcher popup.
+- **Right-click** the visualizer or track label: open or focus the Cliamp TUI window.
+- **Mouse wheel** on the track label (or vertical bar play button): previous / next track.
+- **Inside the popup**:
+  - Scroll the provider tabs left/right with the mouse wheel, trackpad swipe, click-and-drag, or `<` / `>` arrow buttons.
+  - Click a playlist, artist, or album to drill into its tracks, or click its play icon to start immediately.
+- **Toggle via IPC**:
+  ```bash
+  omarchy-shell -q shell toggle io.github.zfrench661.cliamp
+  ```
+
+### Optional bar setting (`shell.json`)
+
+| Key | Type | Default | Description |
+| --- | ---- | ------- | ----------- |
+| `maxTrackWidth` | number (`120`–`520`) | `280` | Maximum horizontal width (in logical pixels) for the scrolling track title. |
+
+## Removal
+
+```bash
+omarchy bar remove io.github.zfrench661.cliamp
+omarchy plugin remove io.github.zfrench661.cliamp
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
