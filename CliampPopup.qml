@@ -150,9 +150,11 @@ KeyboardPanel {
 
   function openSourceContextMenu(sourceItem, localX, localY, clickedTab) {
     var items = []
+    var agentTarget = "all"
     if (clickedTab && clickedTab.id && popup.isServiceConnectable(clickedTab.id)) {
       var sid = popup.canonicalServiceId(clickedTab.id)
       var connected = popup.isServiceConnected(sid)
+      agentTarget = sid
       items.push({
         kind: "action",
         icon: popup.sourceIcon(sid) || "\u{F0004}",
@@ -165,6 +167,24 @@ KeyboardPanel {
         payload: { service: sid }
       })
     }
+    items.push({
+      kind: "action",
+      icon: "\u{F06A9}",
+      label: popup.tr("menu.agentAssistedSetup", "Agent-Assisted Setup…"),
+      danger: false,
+      action: "open-agent-setup",
+      payload: { service: agentTarget }
+    })
+    items.push({
+      kind: "action",
+      icon: "\u{F0004}",
+      label: popup.tr("menu.accountsSetup", "Accounts & Services…"),
+      danger: false,
+      action: "open-service-setup",
+      payload: { service: "accounts" }
+    })
+    items.push({ kind: "separator" })
+
     if (clickedTab && clickedTab.id && clickedTab.id !== "queue") {
       items.push({
         kind: "action",
@@ -204,14 +224,6 @@ KeyboardPanel {
     }
 
     items.push({ kind: "separator" })
-    items.push({
-      kind: "action",
-      icon: "\u{F0004}",
-      label: popup.tr("menu.accountsSetup", "Accounts & Services…"),
-      danger: false,
-      action: "open-service-setup",
-      payload: { service: "accounts" }
-    })
     items.push({
       kind: "action",
       icon: "\u{F0450}",
@@ -953,14 +965,40 @@ KeyboardPanel {
       case "open-service-setup":
         popup.openServiceSetup(String(p.service || "accounts"))
         break
+      case "open-agent-setup":
+        popup.openAgentSetup(String(p.service || "all"))
+        break
     }
   }
 
-  // Service sign-in status & guided setup state
+  // Service sign-in status, guided setup & Agent-Assisted Setup state
   property var serviceStatus: ({})
   property var installedBrowsers: []
+  property var installedAgents: []
+  property var agentPrompts: ({})
+  property bool cliampInstalled: true
+  property bool cliampRunning: false
   property string setupPanelMode: ""
+  property string agentPromptTarget: "all"
+  property string selectedAgentId: ""
   property bool connectingService: false
+
+  readonly property bool hasDisconnectedService: !isServiceConnected("spotify") || !isServiceConnected("ytmusic")
+
+  readonly property string currentAgentPromptText: {
+    var tgt = String(agentPromptTarget || "all")
+    if (agentPrompts && agentPrompts[tgt]) return String(agentPrompts[tgt])
+    if (tgt === "spotify") {
+      return "Help me set up and connect my Spotify account in Cliamp on Omarchy (`cliamp setup spotify` or `cliamp spotify soloist pair`), restart Cliamp, and verify `spotify` appears in `cliamp remote call provider.list`."
+    }
+    if (tgt === "ytmusic") {
+      return "Help me set up and connect my YouTube Music account in Cliamp on Omarchy (ensure the `ytmusic` plugin is installed, configure `[ytmusic]` browser cookies or OAuth in `~/.config/cliamp/config.toml` with 0600 permissions), restart Cliamp, and verify `ytmusic` works."
+    }
+    if (tgt === "navidrome") {
+      return "Help me connect my Navidrome server in Cliamp on Omarchy by testing `/rest/ping.view` and configuring `[navidrome]` in `~/.config/cliamp/config.toml` with 0600 permissions."
+    }
+    return "Help me set up and connect BOTH my Spotify and YouTube Music accounts in Cliamp on this fresh Omarchy install (`cliamp setup spotify`, `ytmusic` plugin + browser cookies/OAuth in `~/.config/cliamp/config.toml`), then restart Cliamp and verify both appear in `cliamp remote call provider.list`."
+  }
 
   function isServiceConnectable(tab) {
     var t = String(tab || "")
@@ -975,7 +1013,7 @@ KeyboardPanel {
 
   function isServiceConnected(tab) {
     var sid = canonicalServiceId(tab)
-    if (!serviceStatus || !serviceStatus[sid]) return true
+    if (!serviceStatus || !serviceStatus[sid]) return false
     return !!serviceStatus[sid].connected
   }
 
@@ -998,6 +1036,21 @@ KeyboardPanel {
       if (navPassInput) navPassInput.text = ""
       Qt.callLater(function() { if (popup.open && navUrlInput) navUrlInput.forceActiveFocus() })
     }
+  }
+
+  function openAgentSetup(target) {
+    closeContextMenu()
+    clearDrill()
+    clearSearch()
+    cancelCreatePlaylist()
+    errorText = ""
+    var t = String(target || "all")
+    if (t !== "all" && t !== "spotify" && t !== "ytmusic" && t !== "navidrome") t = "all"
+    agentPromptTarget = t
+    if (selectedAgentId === "" && installedAgents && installedAgents.length > 0 && installedAgents[0].id) {
+      selectedAgentId = String(installedAgents[0].id)
+    }
+    setupPanelMode = "agent"
   }
 
   function closeServiceSetup() {
@@ -1034,6 +1087,21 @@ KeyboardPanel {
   function openServiceLoginPage(service) {
     errorText = ""
     runCtl("setup-launch", "login:" + String(service), ["open-service-login", String(service)])
+  }
+
+  function launchAgentSetup(service, agentId) {
+    errorText = ""
+    var svc = String(service || agentPromptTarget || "all")
+    var aid = String(agentId !== undefined ? agentId : selectedAgentId)
+    var args = ["launch-agent-setup", svc]
+    if (aid !== "") args.push(aid)
+    runCtl("setup-launch", "agent:" + svc, args)
+  }
+
+  function copyAgentPrompt(service) {
+    errorText = ""
+    var svc = String(service || agentPromptTarget || "all")
+    runCtl("setup-launch", "copy-prompt:" + svc, ["copy-agent-prompt", svc])
   }
 
   function refreshServicesAndReload() {
@@ -1342,6 +1410,21 @@ KeyboardPanel {
     if (Array.isArray(obj.installedBrowsers)) {
       installedBrowsers = obj.installedBrowsers
     }
+    if (Array.isArray(obj.installedAgents)) {
+      installedAgents = obj.installedAgents
+      if (selectedAgentId === "" && installedAgents.length > 0 && installedAgents[0].id) {
+        selectedAgentId = String(installedAgents[0].id)
+      }
+    }
+    if (obj.agentPrompts && typeof obj.agentPrompts === "object") {
+      agentPrompts = obj.agentPrompts
+    }
+    if (obj.cliampInstalled !== undefined) {
+      cliampInstalled = !!obj.cliampInstalled
+    }
+    if (obj.cliampRunning !== undefined) {
+      cliampRunning = !!obj.cliampRunning
+    }
     if (obj.canWatchVideo !== undefined) {
       canWatchVideo = !!obj.canWatchVideo
     }
@@ -1361,12 +1444,23 @@ KeyboardPanel {
     }
 
     if (!tabPickedByUser && activeTab === "queue" && queueItems.length === 0) {
+      var picked = ""
       for (var i = 0; i < enabledSources.length; i++) {
-        if (enabledSources[i] !== "queue") {
-          selectTab(String(enabledSources[i]), false)
+        var cand = String(enabledSources[i] || "")
+        if (cand !== "" && cand !== "queue" && (!isServiceConnectable(cand) || isServiceConnected(cand))) {
+          picked = cand
           break
         }
       }
+      if (picked === "") {
+        for (var j = 0; j < enabledSources.length; j++) {
+          if (enabledSources[j] !== "queue") {
+            picked = String(enabledSources[j])
+            break
+          }
+        }
+      }
+      if (picked !== "") selectTab(picked, false)
     }
   }
 
@@ -1987,7 +2081,7 @@ KeyboardPanel {
 
   // Sizing: wide pill-capsule panel adapting smoothly to list length and screen size
   readonly property int listDesiredHeight: {
-    if (showingSetupCard) return Commons.Style.space(276)
+    if (showingSetupCard) return activeSetupService === "agent" ? Commons.Style.space(322) : Commons.Style.space(292)
     var n = currentListModel ? currentListModel.length : 0
     if (n === 0) return Commons.Style.space(76)
     var rowH = Commons.Style.space(50)
@@ -2140,6 +2234,15 @@ KeyboardPanel {
                 popup.connectingService = false
                 if (tag.indexOf("login:") === 0) {
                   popup.showToast(popup.tr("toast.loginOpened", "Opened sign-in page in browser"))
+                } else if (tag.indexOf("copy-prompt:") === 0) {
+                  popup.showToast(popup.tr("toast.promptCopied", "Setup prompt copied to clipboard"))
+                } else if (tag.indexOf("agent:") === 0) {
+                  if (obj.copiedOnly) {
+                    popup.showToast(popup.tr("toast.agentPromptCopiedOnly", "Prompt copied — paste into any AI agent"))
+                  } else {
+                    var agLabel = String(obj.agentLabel || "AI agent")
+                    popup.showToast(popup.tr("toast.agentLaunched", "Launched %1 (prompt also copied)").arg(agLabel))
+                  }
                 } else {
                   var wizName = popup.pendingToastTitle
                   popup.pendingToastTitle = ""
@@ -3354,6 +3457,60 @@ KeyboardPanel {
           }
 
           Rectangle {
+            id: accountsBtn
+            width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
+            readonly property bool panelActive: popup.setupPanelMode === "accounts" || popup.setupPanelMode === "agent"
+            color: panelActive
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+              : (acctsBtnHover.containsMouse
+                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                  : "transparent")
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "\u{F0004}"
+              color: (accountsBtn.panelActive || popup.hasDisconnectedService)
+                ? Commons.Color.accent
+                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.bodySmall
+            }
+            Rectangle {
+              visible: popup.hasDisconnectedService && !accountsBtn.panelActive
+              width: Commons.Style.space(6)
+              height: Commons.Style.space(6)
+              radius: width / 2
+              anchors.top: parent.top
+              anchors.right: parent.right
+              anchors.topMargin: Commons.Style.space(4)
+              anchors.rightMargin: Commons.Style.space(4)
+              color: Commons.Color.accent
+            }
+            MouseArea {
+              id: acctsBtnHover
+              anchors.fill: parent
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: popup.showTip(
+                accountsBtn,
+                popup.tr("tooltip.accountsBtn", "Accounts & Setup · Right-click for Agent-Assisted Setup")
+              )
+              onExited: popup.hideTip(accountsBtn)
+              onClicked: function(mouse) {
+                popup.hideTip(accountsBtn)
+                if (mouse.button === Qt.RightButton) {
+                  popup.openAgentSetup(popup.isServiceConnectable(popup.activeTab) ? popup.canonicalServiceId(popup.activeTab) : "all")
+                } else if (popup.setupPanelMode === "accounts" || popup.setupPanelMode === "agent") {
+                  popup.closeServiceSetup()
+                } else {
+                  popup.openServiceSetup("accounts")
+                }
+              }
+            }
+          }
+
+          Rectangle {
             id: refreshBtn
             width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
             color: refHover.containsMouse
@@ -4447,10 +4604,12 @@ KeyboardPanel {
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
-                    text: popup.activeSetupService === "accounts"
-                      ? "\u{F0004}"
-                      : (popup.sourceIcon(popup.activeSetupService) || "\u{F0004}")
-                    color: popup.activeSetupService === "accounts"
+                    text: popup.activeSetupService === "agent"
+                      ? "\u{F06A9}"
+                      : (popup.activeSetupService === "accounts"
+                          ? "\u{F0004}"
+                          : (popup.sourceIcon(popup.activeSetupService) || "\u{F0004}"))
+                    color: (popup.activeSetupService === "accounts" || popup.activeSetupService === "agent")
                       ? Commons.Color.accent
                       : (popup.sourceBrandColor(popup.activeSetupService) || Commons.Color.accent)
                     font.family: Commons.Style.font.family
@@ -4471,6 +4630,7 @@ KeyboardPanel {
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     text: {
+                      if (popup.activeSetupService === "agent") return popup.tr("setup.agentTitle", "Agent-Assisted Setup")
                       if (popup.activeSetupService === "accounts") return popup.tr("setup.accountsTitle", "Accounts & Services")
                       if (popup.activeSetupService === "spotify") return popup.tr("setup.spotifyTitle", "Connect Spotify")
                       if (popup.activeSetupService === "ytmusic") return popup.tr("setup.ytmusicTitle", "Connect YouTube Music")
@@ -4488,6 +4648,7 @@ KeyboardPanel {
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     text: {
+                      if (popup.activeSetupService === "agent") return popup.tr("setup.agentSub", "Let your AI coding agent guide you through connecting Spotify & YouTube Music on a fresh install.")
                       if (popup.activeSetupService === "accounts") return popup.tr("setup.accountsSub", "Sign into your music services to browse playlists, search, and play.")
                       if (popup.activeSetupService === "spotify") return popup.tr("setup.spotifySub", "Sign in with Spotify to browse playlists, search artists & podcasts, and play.")
                       if (popup.activeSetupService === "ytmusic") return popup.tr("setup.ytmusicSub", "Use your browser's YouTube Music login — no API keys needed.")
@@ -4672,14 +4833,39 @@ KeyboardPanel {
                   }
                 }
 
-                Row {
+                Flow {
                   width: parent.width
                   spacing: Commons.Style.space(8)
                   topPadding: Commons.Style.space(4)
 
                   Rectangle {
+                    width: acctAgentLbl.implicitWidth + Commons.Style.space(22)
+                    height: Commons.Style.space(32)
+                    radius: Commons.Style.cornerRadius
+                    color: acctAgentArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+
+                    Text {
+                      id: acctAgentLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
+                      color: Commons.Color.background
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: acctAgentArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openAgentSetup("all")
+                    }
+                  }
+
+                  Rectangle {
                     width: fullSetupLbl.implicitWidth + Commons.Style.space(20)
-                    height: Commons.Style.space(30)
+                    height: Commons.Style.space(32)
                     radius: Commons.Style.cornerRadius
                     color: fullSetupArea.containsMouse
                       ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
@@ -4709,7 +4895,7 @@ KeyboardPanel {
 
                   Rectangle {
                     width: refAcctsLbl.implicitWidth + Commons.Style.space(20)
-                    height: Commons.Style.space(30)
+                    height: Commons.Style.space(32)
                     radius: Commons.Style.cornerRadius
                     color: refAcctsArea.containsMouse
                       ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
@@ -4816,8 +5002,66 @@ KeyboardPanel {
                   }
                 }
 
-                Row {
+                Flow {
+                  width: parent.width
                   spacing: Commons.Style.space(8)
+
+                  Rectangle {
+                    width: spAgentLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: spAgentArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.26)
+                      : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+
+                    Text {
+                      id: spAgentLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
+                      color: Commons.Color.accent
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: spAgentArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openAgentSetup("spotify")
+                    }
+                  }
+
+                  Rectangle {
+                    width: spCopyLbl.implicitWidth + Commons.Style.space(16)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: spCopyArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: spCopyLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F018F}  " + popup.tr("setup.copyPrompt", "Copy Prompt")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: spCopyArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.copyAgentPrompt("spotify")
+                    }
+                  }
 
                   Rectangle {
                     width: spPairLbl.implicitWidth + Commons.Style.space(18)
@@ -4991,9 +5235,67 @@ KeyboardPanel {
                   }
                 }
 
-                Row {
+                Flow {
+                  width: parent.width
                   spacing: Commons.Style.space(8)
                   topPadding: Commons.Style.space(2)
+
+                  Rectangle {
+                    width: ytAgentLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: ytAgentArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.26)
+                      : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+
+                    Text {
+                      id: ytAgentLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
+                      color: Commons.Color.accent
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: ytAgentArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openAgentSetup("ytmusic")
+                    }
+                  }
+
+                  Rectangle {
+                    width: ytCopyLbl.implicitWidth + Commons.Style.space(16)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: ytCopyArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: ytCopyLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F018F}  " + popup.tr("setup.copyPrompt", "Copy Prompt")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: ytCopyArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.copyAgentPrompt("ytmusic")
+                    }
+                  }
 
                   Rectangle {
                     width: ytCliLbl.implicitWidth + Commons.Style.space(18)
@@ -5219,6 +5521,35 @@ KeyboardPanel {
                   }
 
                   Rectangle {
+                    width: navAgentLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(32)
+                    radius: Commons.Style.cornerRadius
+                    color: navAgentArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.26)
+                      : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+
+                    Text {
+                      id: navAgentLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
+                      color: Commons.Color.accent
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: navAgentArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openAgentSetup("navidrome")
+                    }
+                  }
+
+                  Rectangle {
                     width: navCliLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(32)
                     radius: Commons.Style.cornerRadius
@@ -5243,6 +5574,256 @@ KeyboardPanel {
                       hoverEnabled: true
                       cursorShape: Qt.PointingHandCursor
                       onClicked: popup.launchSetupWizard("navidrome", "Navidrome")
+                    }
+                  }
+                }
+              }
+
+              // --- VIEW 5: Agent-Assisted Setup (Spotify & YouTube Music Prompts + Launcher) ---
+              Column {
+                visible: popup.activeSetupService === "agent"
+                width: parent.width
+                spacing: Commons.Style.space(8)
+
+                // Service prompt selector pills
+                Flow {
+                  width: parent.width
+                  spacing: Commons.Style.space(6)
+
+                  Repeater {
+                    model: [
+                      { id: "all", label: popup.tr("setup.promptAll", "Spotify + YouTube"), icon: "\u{F06A9}", color: "" },
+                      { id: "spotify", label: popup.tr("tab.spotify", "Spotify"), icon: popup.sourceIcon("spotify"), color: popup.sourceBrandColor("spotify") },
+                      { id: "ytmusic", label: popup.tr("tab.ytmusic", "YT Music"), icon: popup.sourceIcon("ytmusic"), color: popup.sourceBrandColor("ytmusic") },
+                      { id: "navidrome", label: popup.tr("tab.navidrome", "Navidrome"), icon: popup.sourceIcon("navidrome"), color: popup.sourceBrandColor("navidrome") }
+                    ]
+
+                    delegate: Rectangle {
+                      required property var modelData
+                      readonly property bool selected: popup.agentPromptTarget === modelData.id
+                      width: agSvcRow.implicitWidth + Commons.Style.space(16)
+                      height: Commons.Style.space(26)
+                      radius: height / 2
+                      color: selected
+                        ? Commons.Color.accent
+                        : (agSvcArea.containsMouse
+                            ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05))
+                      border.width: 1
+                      border.color: selected
+                        ? Commons.Color.accent
+                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+
+                      Row {
+                        id: agSvcRow
+                        anchors.centerIn: parent
+                        spacing: Commons.Style.space(5)
+                        Text {
+                          visible: modelData.icon !== ""
+                          anchors.verticalCenter: parent.verticalCenter
+                          textFormat: Text.PlainText
+                          text: modelData.icon
+                          color: selected ? Commons.Color.background : (modelData.color !== "" ? modelData.color : Commons.Color.accent)
+                          font.family: Commons.Style.font.family
+                          font.pixelSize: Commons.Style.font.caption + 1
+                        }
+                        Text {
+                          anchors.verticalCenter: parent.verticalCenter
+                          textFormat: Text.PlainText
+                          text: modelData.label
+                          color: selected ? Commons.Color.background : Commons.Color.popups.text
+                          font.family: Commons.Style.font.family
+                          font.pixelSize: Commons.Style.font.caption
+                          font.bold: selected
+                        }
+                      }
+
+                      MouseArea {
+                        id: agSvcArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: popup.agentPromptTarget = modelData.id
+                      }
+                    }
+                  }
+                }
+
+                // Detected AI coding agents selector
+                Row {
+                  visible: popup.installedAgents && popup.installedAgents.length > 0
+                  width: parent.width
+                  spacing: Commons.Style.space(6)
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: popup.tr("setup.agentLabel", "Agent:")
+                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.58)
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.caption
+                  }
+
+                  Flow {
+                    width: Math.max(Commons.Style.space(100), parent.width - Commons.Style.space(48))
+                    spacing: Commons.Style.space(6)
+
+                    Repeater {
+                      model: popup.installedAgents || []
+                      delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool chosen: popup.selectedAgentId === String(modelData.id)
+                        width: agPickLbl.implicitWidth + Commons.Style.space(14)
+                        height: Commons.Style.space(22)
+                        radius: Commons.Style.cornerRadius
+                        color: chosen
+                          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+                          : (agPickArea.containsMouse
+                              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05))
+                        border.width: 1
+                        border.color: chosen
+                          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+                          : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                        Text {
+                          id: agPickLbl
+                          anchors.centerIn: parent
+                          textFormat: Text.PlainText
+                          text: String(modelData.label || modelData.id)
+                          color: chosen ? Commons.Color.accent : Commons.Color.popups.text
+                          font.family: Commons.Style.font.family
+                          font.pixelSize: Commons.Style.font.caption - 1
+                          font.bold: chosen
+                        }
+                        MouseArea {
+                          id: agPickArea
+                          anchors.fill: parent
+                          hoverEnabled: true
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: popup.selectedAgentId = String(modelData.id)
+                        }
+                      }
+                    }
+                  }
+                }
+
+                // Scrollable prompt preview box
+                Rectangle {
+                  width: parent.width
+                  height: Commons.Style.space(104)
+                  radius: Commons.Style.cornerRadius
+                  color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.55)
+                  border.width: 1
+                  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  clip: true
+
+                  Flickable {
+                    anchors.fill: parent
+                    anchors.margins: Commons.Style.space(8)
+                    contentWidth: width
+                    contentHeight: promptPreviewText.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: contentHeight > height
+
+                    Text {
+                      id: promptPreviewText
+                      width: parent.width
+                      wrapMode: Text.WordWrap
+                      textFormat: Text.PlainText
+                      text: popup.currentAgentPromptText
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption - 1
+                    }
+                  }
+                }
+
+                // Launch / Copy / Refresh action row
+                Flow {
+                  width: parent.width
+                  spacing: Commons.Style.space(8)
+
+                  Rectangle {
+                    width: agRunLbl.implicitWidth + Commons.Style.space(22)
+                    height: Commons.Style.space(34)
+                    radius: Commons.Style.cornerRadius
+                    color: agRunArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+
+                    Text {
+                      id: agRunLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
+                      color: Commons.Color.background
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: agRunArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.launchAgentSetup(popup.agentPromptTarget, popup.selectedAgentId)
+                    }
+                  }
+
+                  Rectangle {
+                    width: agCopyLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(34)
+                    radius: Commons.Style.cornerRadius
+                    color: agCopyArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07)
+                    border.width: 1
+                    border.color: agCopyArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+                    Text {
+                      id: agCopyLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F018F}  " + popup.tr("setup.copyPrompt", "Copy Prompt")
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                    }
+                    MouseArea {
+                      id: agCopyArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.copyAgentPrompt(popup.agentPromptTarget)
+                    }
+                  }
+
+                  Rectangle {
+                    width: agRefLbl.implicitWidth + Commons.Style.space(16)
+                    height: Commons.Style.space(34)
+                    radius: Commons.Style.cornerRadius
+                    color: agRefArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: agRefLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F0450}  " + popup.tr("setup.refreshStatus", "Refresh status")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: agRefArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.refreshServicesAndReload()
                     }
                   }
                 }

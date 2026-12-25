@@ -197,5 +197,16 @@
   "setup.connected": "Connected",
   "setup.notConnected": "Not connected",
   "setup.connectBtn": "Connect",
-  "setup.configure": "Manage"
+  "setup.configure": "Manage",
+  "menu.agentAssistedSetup": "Agent-Assisted Setup…",
+  "tooltip.accountsBtn": "Accounts & Setup · Right-click for Agent-Assisted Setup",
+  "toast.promptCopied": "Setup prompt copied to clipboard",
+  "toast.agentPromptCopiedOnly": "Prompt copied — paste into any AI agent",
+  "toast.agentLaunched": "Launched %1 (prompt also copied)",
+  "setup.agentTitle": "Agent-Assisted Setup",
+  "setup.agentSub": "Let your AI coding agent guide you through connecting Spotify & YouTube Music on a fresh install.",
+  "setup.agentAssistedBtn": "Agent-Assisted Setup",
+  "setup.copyPrompt": "Copy Prompt",
+  "setup.promptAll": "Spotify + YouTube",
+  "setup.agentLabel": "Agent:"
 }

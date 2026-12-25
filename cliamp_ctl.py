@@ -153,6 +153,231 @@ def detect_installed_browsers():
     return found
 
 
+def is_cliamp_installed():
+    return os.path.isfile(CLIAMP_BIN) or bool(shutil.which(CLIAMP_BIN))
+
+
+def find_executable_path(names):
+    extra_dirs = [
+        os.path.join(HOME, ".local", "state", "omarchy", "agent-accounts", "bin"),
+        os.path.join(HOME, ".local", "share", "mise", "shims"),
+        os.path.join(HOME, ".local", "bin"),
+        "/usr/local/bin",
+        "/usr/bin",
+    ]
+    for name in names:
+        hit = shutil.which(name)
+        if hit:
+            return hit
+        for d in extra_dirs:
+            cand = os.path.join(d, name)
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+    return ""
+
+
+def detect_installed_agents():
+    candidates = [
+        ("claude", "Claude Code", ("claude",)),
+        ("codex", "Codex", ("codex",)),
+        ("agy", "Antigravity", ("agy",)),
+        ("pi", "Pi", ("pi",)),
+        ("opencode", "OpenCode", ("opencode",)),
+        ("gemini", "Gemini CLI", ("gemini",)),
+    ]
+    found = []
+    for aid, label, bins in candidates:
+        path = find_executable_path(bins)
+        if path:
+            found.append({
+                "id": aid,
+                "label": label,
+                "path": path,
+            })
+    return found
+
+
+def build_agent_setup_prompt(service):
+    s = str(service or "all").strip().lower()
+    browsers = detect_installed_browsers()
+    browser_hint = (
+        f"Detected browser: {browsers[0]['label']} (cookies_from = \"{browsers[0]['cookiesFrom']}\")."
+        if browsers
+        else "Detect which browser is installed (Brave, Chromium, Chrome, or Firefox) and whether gnome-keyring-daemon is available."
+    )
+    if s == "spotify":
+        return (
+            "Help me set up and connect my Spotify account in Cliamp on Omarchy so it works in the Omarchy Cliamp bar plugin.\n"
+            "Please walk me through this step-by-step:\n"
+            "1. Check if `cliamp` is installed (`which cliamp` or `~/.local/bin/cliamp`), and help me install it if missing.\n"
+            "2. Check `~/.config/cliamp/config.toml` and `~/.config/cliamp/spotify_credentials.json` (do not print any secrets or tokens).\n"
+            "3. Guide me interactively through running `cliamp setup spotify` (or `cliamp spotify soloist pair` if I want Spotify Connect).\n"
+            "4. Restart `cliamp` (`cliamp remote call app.quit`) and verify `spotify` shows up in `cliamp remote call provider.list` so the Omarchy Cliamp plugin immediately loads my Spotify playlists and search."
+        )
+    if s == "ytmusic":
+        return (
+            "Help me set up and connect my YouTube Music account in Cliamp on Omarchy so it works in the Omarchy Cliamp bar plugin.\n"
+            f"{browser_hint}\n"
+            "Please walk me through this step-by-step:\n"
+            "1. Check if `cliamp` is installed and whether the `ytmusic` plugin is installed (`cliamp plugins list`), installing it if missing.\n"
+            "2. Confirm I am signed into https://music.youtube.com in my browser (or ask if I prefer Google OAuth via `cliamp setup ytmusic`).\n"
+            "3. Configure `[ytmusic]` in `~/.config/cliamp/config.toml` (`enabled = true` and `cookies_from = \"<browser>+gnomekeyring\"` for Chromium/Brave/Chrome or `\"firefox\"` for Firefox), keeping `0600` file permissions and preserving other settings.\n"
+            "4. Restart `cliamp` (`cliamp remote call app.quit`) and verify `ytmusic` shows up in `cliamp remote call provider.list` and loads my playlists."
+        )
+    if s == "navidrome":
+        return (
+            "Help me connect my Navidrome (Subsonic) server in Cliamp on Omarchy so it works in the Omarchy Cliamp bar plugin.\n"
+            "Please walk me through this step-by-step:\n"
+            "1. Check if `cliamp` is installed.\n"
+            "2. Ask me for my Navidrome server URL, username, and password (never echo my password back).\n"
+            "3. Test connectivity with the Subsonic `/rest/ping.view` endpoint, then save `[navidrome]` in `~/.config/cliamp/config.toml` with `0600` permissions.\n"
+            "4. Restart `cliamp` and verify `navidrome` artists, albums, and playlists load cleanly."
+        )
+    return (
+        "Help me set up and connect BOTH my Spotify and YouTube Music accounts in Cliamp on this fresh Omarchy install so they work seamlessly in the Omarchy Cliamp bar plugin.\n"
+        f"{browser_hint}\n"
+        "Please walk me through this step-by-step:\n"
+        "1. Check if `cliamp` is installed (`which cliamp` or `~/.local/bin/cliamp`), and help me install it if missing.\n"
+        "2. Spotify: Guide me interactively through `cliamp setup spotify` (or `cliamp spotify soloist pair`) and verify Spotify credentials are saved without printing any secrets.\n"
+        "3. YouTube Music: Verify the `ytmusic` plugin is installed in Cliamp, confirm I'm signed into https://music.youtube.com in my browser, and configure `[ytmusic]` (`enabled = true` + `cookies_from`) in `~/.config/cliamp/config.toml` with `0600` permissions (or run `cliamp setup ytmusic` if I prefer OAuth).\n"
+        "4. Restart `cliamp` (`cliamp remote call app.quit`) and verify both `spotify` and `ytmusic` appear in `cliamp remote call provider.list`."
+    )
+
+
+def build_agent_prompts_map():
+    return {
+        "all": build_agent_setup_prompt("all"),
+        "spotify": build_agent_setup_prompt("spotify"),
+        "ytmusic": build_agent_setup_prompt("ytmusic"),
+        "navidrome": build_agent_setup_prompt("navidrome"),
+    }
+
+
+def copy_to_clipboard(text):
+    data = str(text or "").encode("utf-8")
+    wl_copy = find_executable_path(("wl-copy",))
+    if wl_copy:
+        try:
+            proc = subprocess.Popen(
+                [wl_copy],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            if proc.stdin:
+                proc.stdin.write(data)
+                proc.stdin.close()
+            return True
+        except OSError:
+            pass
+    for tool_cmd in (("xclip", "-selection", "clipboard"), ("xsel", "--clipboard", "--input")):
+        exe = find_executable_path((tool_cmd[0],))
+        if exe:
+            try:
+                subprocess.run([exe] + list(tool_cmd[1:]), input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+                return True
+            except Exception:
+                pass
+    return False
+
+
+def copy_agent_prompt(service):
+    s = str(service or "all").strip().lower()
+    if s not in ("all", "spotify", "ytmusic", "navidrome"):
+        raise RuntimeError(f"Unsupported prompt service: {service}")
+    prompt = build_agent_setup_prompt(s)
+    copied = copy_to_clipboard(prompt)
+    if not copied:
+        raise RuntimeError("Could not copy prompt to clipboard (wl-copy not found)")
+    return {"ok": True, "service": s, "copied": True}
+
+
+def launch_agent_setup(service, agent_id=""):
+    s = str(service or "all").strip().lower()
+    if s not in ("all", "spotify", "ytmusic", "navidrome"):
+        raise RuntimeError(f"Unsupported setup service: {service}")
+    prompt = build_agent_setup_prompt(s)
+    copied = copy_to_clipboard(prompt)
+
+    agents = detect_installed_agents()
+    req_agent = str(agent_id or "").strip().lower()
+    chosen = None
+    if req_agent:
+        if req_agent not in ("claude", "codex", "agy", "pi", "opencode", "gemini"):
+            raise RuntimeError(f"Unsupported agent: {agent_id}")
+        for a in agents:
+            if a["id"] == req_agent:
+                chosen = a
+                break
+        if chosen is None:
+            raise RuntimeError(f"{req_agent} is not installed on this machine")
+    elif agents:
+        chosen = agents[0]
+
+    if chosen is None:
+        return {
+            "ok": True,
+            "service": s,
+            "copiedOnly": True,
+            "copied": copied,
+            "agent": "",
+            "agentLabel": "",
+        }
+
+    aid = chosen["id"]
+    apath = chosen["path"]
+    if aid == "agy":
+        cmd_argv = [apath, "-i", prompt]
+    elif aid == "gemini":
+        cmd_argv = [apath, "-i", prompt]
+    elif aid == "opencode":
+        cmd_argv = [apath, "--prompt", prompt]
+    else:
+        # claude, codex, pi all accept initial interactive prompt as positional argument
+        cmd_argv = [apath, prompt]
+
+    title_map = {
+        "all": "Agent-Assisted Setup (Spotify & YouTube)",
+        "spotify": "Agent-Assisted Spotify Setup",
+        "ytmusic": "Agent-Assisted YouTube Music Setup",
+        "navidrome": "Agent-Assisted Navidrome Setup",
+    }
+    title = title_map.get(s, "Agent-Assisted Setup")
+
+    tui_launcher = find_executable_path(("omarchy-launch-tui",))
+    xdg_term = find_executable_path(("xdg-terminal-exec",))
+    if tui_launcher:
+        launcher = [tui_launcher, f"--title={title}"] + cmd_argv
+    elif xdg_term:
+        launcher = [xdg_term, "-e"] + cmd_argv
+    else:
+        return {
+            "ok": True,
+            "service": s,
+            "copiedOnly": True,
+            "copied": copied,
+            "agent": aid,
+            "agentLabel": chosen["label"],
+        }
+
+    subprocess.Popen(
+        launcher,
+        cwd=HOME,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return {
+        "ok": True,
+        "service": s,
+        "copiedOnly": False,
+        "copied": copied,
+        "agent": aid,
+        "agentLabel": chosen["label"],
+    }
+
+
 def is_ytmusic_plugin_installed(live_ids=None):
     if live_ids and "ytmusic" in live_ids:
         return True
@@ -167,7 +392,7 @@ def is_ytmusic_plugin_installed(live_ids=None):
     return False
 
 
-def build_service_status(live_ids=None):
+def build_service_status(live_ids=None, cliamp_running=True):
     live_set = set(live_ids or [])
     cfg = read_cliamp_config_dict()
 
@@ -175,7 +400,7 @@ def build_service_status(live_ids=None):
     sp = cfg.get("spotify") if isinstance(cfg.get("spotify"), dict) else {}
     sp_enabled = bool(sp.get("enabled", False))
     sp_has_auth = os.path.isfile(SPOTIFY_CREDS_FILE) or bool(sp.get("soloist_api_key"))
-    sp_connected = ("spotify" in live_set) and (sp_has_auth or sp_enabled)
+    sp_connected = (sp_has_auth or sp_enabled) and (("spotify" in live_set) if cliamp_running else sp_has_auth)
     sp_backend = clean(sp.get("backend") or "", 24).capitalize()
     sp_bitrate = sp.get("bitrate")
     if sp_connected:
@@ -190,7 +415,8 @@ def build_service_status(live_ids=None):
     yt_cookies = str(yt.get("cookies_from") or "").strip()
     yt_browser = yt_cookies.split("+")[0].strip().capitalize() if yt_cookies else ""
     yt_oauth = bool(yt.get("client_id"))
-    yt_connected = ("ytmusic" in live_set) and bool(yt.get("enabled", True)) and (bool(yt_cookies) or yt_oauth)
+    yt_has_cfg = bool(yt.get("enabled", True)) and (bool(yt_cookies) or yt_oauth)
+    yt_connected = yt_has_cfg and (("ytmusic" in live_set) if cliamp_running else yt_plugin)
     if yt_connected:
         yt_detail = f"{yt_browser} cookies" if yt_browser else "Google OAuth"
     elif not yt_plugin:
@@ -436,30 +662,35 @@ def open_service_login_page(service):
     return {"ok": True, "opened": urls[s]}
 
 
-def fetch_available_providers():
+def fetch_available_providers_with_status(cliamp_running=True):
     live_ids = set()
     out = []
     seen = set()
-    try:
-        res = remote_call("provider.list", {}, timeout=4)
-        raw = res.get("items") or []
-        for item in raw[:64]:
-            if not isinstance(item, dict):
-                continue
-            pid = str(item.get("key") or item.get("id") or "").strip().lower()
-            if not pid or pid in seen or not PROVIDER_RE.match(pid):
-                continue
-            seen.add(pid)
-            live_ids.add(pid)
-            raw_name = clean(item.get("name") or pid, 40)
-            label = FRIENDLY_LABELS.get(pid, raw_name or pid)
-            out.append({
-                "id": pid,
-                "name": label,
-                "artists": bool(item.get("artists", False)),
-                "albums": bool(item.get("albums", False)),
-            })
-    except Exception:
+    if cliamp_running:
+        try:
+            res = remote_call("provider.list", {}, timeout=4)
+            raw = res.get("items") or []
+            for item in raw[:64]:
+                if not isinstance(item, dict):
+                    continue
+                pid = str(item.get("key") or item.get("id") or "").strip().lower()
+                if not pid or pid in seen or not PROVIDER_RE.match(pid):
+                    continue
+                seen.add(pid)
+                live_ids.add(pid)
+                raw_name = clean(item.get("name") or pid, 40)
+                label = FRIENDLY_LABELS.get(pid, raw_name or pid)
+                out.append({
+                    "id": pid,
+                    "name": label,
+                    "artists": bool(item.get("artists", False)),
+                    "albums": bool(item.get("albums", False)),
+                })
+        except Exception:
+            cliamp_running = False
+            out = [dict(p) for p in FALLBACK_PROVIDERS]
+            seen = {p["id"] for p in out}
+    else:
         out = [dict(p) for p in FALLBACK_PROVIDERS]
         seen = {p["id"] for p in out}
 
@@ -469,14 +700,19 @@ def fetch_available_providers():
             out.append(dict(fallback))
             seen.add(fallback["id"])
 
-    status_map = build_service_status(live_ids)
+    status_map = build_service_status(live_ids, cliamp_running=cliamp_running)
     for p in out:
         pid = p["id"]
         if pid in status_map:
             p["connected"] = bool(status_map[pid].get("connected", False))
         else:
             p["connected"] = True
-    return out if out else list(FALLBACK_PROVIDERS)
+    return (out if out else list(FALLBACK_PROVIDERS)), live_ids, status_map
+
+
+def fetch_available_providers(cliamp_running=True):
+    avail, _, _ = fetch_available_providers_with_status(cliamp_running=cliamp_running)
+    return avail
 
 
 def default_sources_for(available):
@@ -2026,9 +2262,20 @@ def launch_collection_source(provider, kind, item_id):
 
 
 def build_snapshot():
-    ensure_running()
-    snap = run_cliamp(["remote", "state"], timeout=4)
-    q_res = remote_call("queue.list", {"limit": 200}, timeout=5)
+    cliamp_installed = is_cliamp_installed()
+    cliamp_running = False
+    snap = {}
+    q_res = {}
+    if cliamp_installed:
+        try:
+            ensure_running()
+            snap = run_cliamp(["remote", "state"], timeout=4)
+            q_res = remote_call("queue.list", {"limit": 200}, timeout=5)
+            cliamp_running = True
+        except Exception:
+            snap = {}
+            q_res = {}
+            cliamp_running = False
     raw_items = q_res.get("items") or q_res.get("tracks") or []
 
     player = snap.get("player") if isinstance(snap.get("player"), dict) else {}
@@ -2127,13 +2374,13 @@ def build_snapshot():
                     art_url = t.get("artUrl") or ""
                 break
 
-    available_providers = fetch_available_providers()
-    live_provider_ids = {p["id"] for p in available_providers if p.get("connected", True)}
-    service_status = build_service_status(live_provider_ids)
+    available_providers, live_provider_ids, service_status = fetch_available_providers_with_status(cliamp_running=cliamp_running)
     installed_browsers = detect_installed_browsers()
+    installed_agents = detect_installed_agents()
+    agent_prompts = build_agent_prompts_map()
     enabled_sources = load_enabled_sources(available_providers)
     settings_obj = snap.get("settings") if isinstance(snap.get("settings"), dict) else {}
-    vis_active, vis_list = fetch_visualizers()
+    vis_active, vis_list = fetch_visualizers() if cliamp_running else (load_saved_visualizer(), list(FALLBACK_VISUALIZERS))
     snap_vis = clean(settings_obj.get("visualizer") or "", 48)
     if snap_vis and VISUALIZER_RE.match(snap_vis):
         vis_active = snap_vis
@@ -2151,6 +2398,8 @@ def build_snapshot():
 
     return {
         "ok": True,
+        "cliampInstalled": cliamp_installed,
+        "cliampRunning": cliamp_running,
         "state": clean(player.get("state") or "stopped", 20).lower(),
         "title": title,
         "artist": artist,
@@ -2173,6 +2422,8 @@ def build_snapshot():
         "enabledSources": enabled_sources,
         "serviceStatus": service_status,
         "installedBrowsers": installed_browsers,
+        "installedAgents": installed_agents,
+        "agentPrompts": agent_prompts,
     }
 
 
@@ -3866,6 +4117,13 @@ def main():
             if len(args) < 2:
                 raise RuntimeError("usage: open-service-login <ytmusic|spotify>")
             out = open_service_login_page(args[1])
+        elif cmd == "launch-agent-setup":
+            svc = args[1] if len(args) >= 2 else "all"
+            agent_id = args[2] if len(args) >= 3 else ""
+            out = launch_agent_setup(svc, agent_id)
+        elif cmd == "copy-agent-prompt":
+            svc = args[1] if len(args) >= 2 else "all"
+            out = copy_agent_prompt(svc)
         elif cmd == "set-playlist-sort":
             if len(args) < 3:
                 raise RuntimeError("usage: set-playlist-sort <provider> <default|name_asc|name_desc|custom>")
