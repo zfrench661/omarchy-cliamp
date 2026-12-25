@@ -21,8 +21,21 @@ STATE_DIR = os.path.join(
 )
 SOURCES_FILE = os.path.join(STATE_DIR, "cliamp-sources.json")
 QUICKPLAY_FILE = os.path.join(STATE_DIR, "cliamp-quickplay.json")
+VISUALIZER_FILE = os.path.join(STATE_DIR, "cliamp-visualizer.json")
 
 PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+VISUALIZER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}$")
+FALLBACK_VISUALIZERS = [
+    "Bars", "BarsDot", "Rain", "BarsOutline", "Bricks",
+    "Columns", "ClassicPeak", "Wave", "Scatter", "Flame",
+    "Retro", "Pulse", "Matrix", "Binary", "Sakura",
+    "Firework", "Bubbles", "Logo", "Terrain", "Scope",
+    "Heartbeat", "Butterfly", "Ascii", "Firefly", "Mosaic",
+    "Sand", "Geyser", "ClassicLED", "Stereo", "Mirror",
+    "Omarchy", "RedSector", "YinYang", "Ethereal", "DreamWarp",
+    "EmberScope", "FractalBloom", "LightSynth", "PetalStream", "ScopeForms",
+    "SmokeChasers", "Transmute", "WaveSheet", "IonCloud", "None",
+]
 DEFAULT_SOURCE_ORDER = ["queue", "spotify", "local", "navidrome", "cliamp", "ytmusic"]
 FALLBACK_PROVIDERS = [
     {"id": "spotify", "name": "Spotify", "artists": False, "albums": False},
@@ -153,6 +166,109 @@ def save_quickplay_path(path):
         pass
 
 
+def load_saved_visualizer():
+    if os.path.isfile(VISUALIZER_FILE):
+        try:
+            with open(VISUALIZER_FILE, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                name = str(data.get("visualizer") or "").strip()
+                if VISUALIZER_RE.match(name):
+                    return name
+        except (OSError, ValueError):
+            pass
+    return "Rain"
+
+
+def save_visualizer_name(name):
+    if not VISUALIZER_RE.match(str(name or "")):
+        return
+    try:
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        tmp = VISUALIZER_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"visualizer": str(name)}, fh)
+        os.replace(tmp, VISUALIZER_FILE)
+    except OSError:
+        pass
+
+
+def fetch_visualizers():
+    """Return (active_name, list_of_preset_names) from cliamp, with local fallback."""
+    try:
+        res = remote_call("visualizer.list", {}, timeout=4)
+        raw = res.get("items") or []
+    except Exception:
+        return load_saved_visualizer(), list(FALLBACK_VISUALIZERS)
+
+    names = []
+    seen = set()
+    active = ""
+    for item in raw[:128]:
+        if not isinstance(item, dict):
+            continue
+        name = clean(item.get("name") or "", 48)
+        if not name or name in seen or not VISUALIZER_RE.match(name):
+            continue
+        seen.add(name)
+        names.append(name)
+        if item.get("active"):
+            active = name
+    if not names:
+        return load_saved_visualizer(), list(FALLBACK_VISUALIZERS)
+    if not active:
+        saved = load_saved_visualizer()
+        active = saved if saved in seen else names[0]
+    save_visualizer_name(active)
+    return active, names
+
+
+def set_visualizer_preset(name):
+    target = clean(name or "", 48)
+    if not VISUALIZER_RE.match(target):
+        raise RuntimeError(f"Invalid visualizer: {name}")
+    try:
+        ensure_running()
+        remote_call("visualizer.set", {"name": target}, timeout=5)
+    except Exception:
+        pass
+    save_visualizer_name(target)
+    active, names = fetch_visualizers()
+    if target in names:
+        active = target
+    return {"ok": True, "visualizer": active, "visualizers": names}
+
+
+def step_visualizer_preset(delta):
+    try:
+        ensure_running()
+    except Exception:
+        pass
+    active, names = fetch_visualizers()
+    if not names:
+        names = list(FALLBACK_VISUALIZERS)
+    try:
+        idx = names.index(active)
+    except ValueError:
+        idx = 0
+    nxt = names[(idx + int(delta)) % len(names)]
+    if int(delta) == 1:
+        try:
+            res = remote_call("visualizer.next", {}, timeout=5)
+            returned = clean(res.get("name") or res.get("visualizer") or "", 48)
+            if returned and VISUALIZER_RE.match(returned):
+                nxt = returned
+        except Exception:
+            pass
+    else:
+        try:
+            remote_call("visualizer.set", {"name": nxt}, timeout=5)
+        except Exception:
+            pass
+    save_visualizer_name(nxt)
+    return {"ok": True, "visualizer": nxt, "visualizers": names}
+
+
 def clean(text, limit=110):
     s = re.sub(r"[\x00-\x1f\x7f]", " ", str(text or ""))
     return re.sub(r"\s+", " ", s).strip()[:limit]
@@ -166,6 +282,18 @@ def clean_art_url(url):
     if low.startswith("http://") or low.startswith("https://") or low.startswith("file://"):
         return s
     return ""
+
+
+YT_ID_RE = re.compile(
+    r"(?:youtube\.com/watch\?[^#\s]*\bv=|youtu\.be/|youtube\.com/shorts/)([A-Za-z0-9_-]{11})"
+)
+
+
+def youtube_thumb_url(path):
+    m = YT_ID_RE.search(str(path or ""))
+    if not m:
+        return ""
+    return f"https://i.ytimg.com/vi/{m.group(1)}/mqdefault.jpg"
 
 
 def fmt_dur(secs):
@@ -227,7 +355,7 @@ def normalize_tracks(raw_tracks):
         title = clean(t.get("title") or t.get("name") or os.path.basename(str(t.get("path") or "")), 100)
         artist = clean(t.get("artist") or t.get("album") or "", 70)
         album = clean(t.get("album") or "", 80)
-        art_url = clean_art_url(t.get("album_art_url") or t.get("cover_art_url") or "")
+        art_url = clean_art_url(t.get("album_art_url") or t.get("cover_art_url") or "") or youtube_thumb_url(t.get("path"))
         out.append({
             "index": int(idx),
             "title": title or f"Track {int(idx) + 1}",
@@ -340,6 +468,12 @@ def build_snapshot():
 
     available_providers = fetch_available_providers()
     enabled_sources = load_enabled_sources(available_providers)
+    settings_obj = snap.get("settings") if isinstance(snap.get("settings"), dict) else {}
+    vis_active, vis_list = fetch_visualizers()
+    snap_vis = clean(settings_obj.get("visualizer") or "", 48)
+    if snap_vis and VISUALIZER_RE.match(snap_vis):
+        vis_active = snap_vis
+        save_visualizer_name(vis_active)
 
     return {
         "ok": True,
@@ -353,6 +487,8 @@ def build_snapshot():
         "repeat": clean(q_meta.get("repeat") or "off", 16).capitalize(),
         "position": int(float(player.get("position") or 0)),
         "duration": int(float(player.get("duration") or track_obj.get("duration") or 0)),
+        "visualizer": vis_active,
+        "visualizers": vis_list,
         "queue": visible_queue,
         "availableProviders": available_providers,
         "enabledSources": enabled_sources,
@@ -515,6 +651,110 @@ def fetch_album_tracks(provider, album_id):
     }
 
 
+def save_search_cache(provider, query, raw_items):
+    try:
+        os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
+        cpath = os.path.join(CACHE_DIR, "search-last.json")
+        tmp = cpath + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"provider": provider, "query": query, "items": raw_items[:60]}, fh)
+        os.replace(tmp, cpath)
+    except OSError:
+        pass
+
+
+def load_search_raw_item(provider, query, track_index):
+    idx = int(track_index)
+    cpath = os.path.join(CACHE_DIR, "search-last.json")
+    if os.path.isfile(cpath):
+        try:
+            with open(cpath, "r", encoding="utf-8") as fh:
+                cached = json.load(fh)
+            if (
+                isinstance(cached, dict)
+                and cached.get("provider") == provider
+                and cached.get("query") == query
+                and isinstance(cached.get("items"), list)
+            ):
+                for t in cached["items"]:
+                    if isinstance(t, dict) and t.get("index") == idx:
+                        return t
+                if 0 <= idx < len(cached["items"]) and isinstance(cached["items"][idx], dict):
+                    return cached["items"][idx]
+        except (OSError, ValueError):
+            pass
+    return fetch_raw_track("provider.search", {"provider": provider, "query": query}, idx)
+
+
+def normalize_search_items(raw_items, provider):
+    out = []
+    for i, item in enumerate((raw_items or [])[:60]):
+        if not isinstance(item, dict):
+            continue
+        idx = item.get("index")
+        if idx is None:
+            idx = i
+        idx = int(idx)
+        meta = item.get("provider_meta") if isinstance(item.get("provider_meta"), dict) else {}
+        path = str(item.get("path") or "")
+        kind_raw = str(meta.get("kind") or "").strip().lower()
+        title = clean(item.get("title") or item.get("name") or os.path.basename(path), 100)
+        artist = clean(item.get("artist") or "", 70)
+        album = clean(item.get("album") or "", 80)
+        art_url = clean_art_url(item.get("album_art_url") or item.get("cover_art_url") or "") or youtube_thumb_url(path)
+
+        if kind_raw == "album" or path.startswith("spotify:album:"):
+            album_id = str(meta.get("albumID") or (path.split(":")[-1] if path.startswith("spotify:album:") else "") or "")
+            if not album_id or not title:
+                continue
+            year = item.get("year")
+            count = item.get("track_count")
+            out.append({
+                "kind": "album",
+                "index": idx,
+                "id": album_id[:200],
+                "name": title,
+                "artist": artist,
+                "year": int(year) if isinstance(year, (int, float)) and year > 0 else 0,
+                "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
+                "artUrl": art_url,
+                "provider": provider,
+            })
+        else:
+            out.append({
+                "kind": "track",
+                "index": idx,
+                "title": title or f"Track {idx + 1}",
+                "artist": artist or album,
+                "album": album,
+                "artUrl": art_url,
+                "duration": fmt_dur(item.get("duration") or item.get("duration_secs")),
+                "provider": provider,
+            })
+    return out
+
+
+def search_provider(provider, query):
+    provider = validate_provider(provider)
+    q = clean(query, 120)
+    if not q:
+        return {"ok": True, "provider": provider, "query": "", "items": []}
+    ensure_running()
+    res = remote_call(
+        "provider.search",
+        {"provider": provider, "query": q, "limit": 30},
+        timeout=20,
+    )
+    raw = [t for t in (res.get("items") or res.get("tracks") or [])[:60] if isinstance(t, dict)]
+    save_search_cache(provider, q, raw)
+    return {
+        "ok": True,
+        "provider": provider,
+        "query": q,
+        "items": normalize_search_items(raw, provider),
+    }
+
+
 def strip_track_index(track):
     return {k: v for k, v in track.items() if k != "index"}
 
@@ -545,9 +785,7 @@ def fetch_raw_track(method, params, track_index):
     raise RuntimeError("Track not found")
 
 
-def enqueue_single_track(provider, method, params, track_index, play_next=False):
-    provider = validate_provider(provider)
-    raw = fetch_raw_track(method, params, track_index)
+def enqueue_raw_track(raw, play_next=False):
     raw_path = str(raw.get("path") or "")
     prev_qp = load_quickplay_path()
     # If the user explicitly queues the currently quick-played track, promote it instead of duplicating
@@ -563,11 +801,15 @@ def enqueue_single_track(provider, method, params, track_index, play_next=False)
     return snap
 
 
-def play_single_track(provider, method, params, track_index):
-    """Play a single track without dumping its entire playlist/album into the queue.
-    Replaces any previously quick-played track so browsing/clicking tracks never piles up in the queue."""
+def enqueue_single_track(provider, method, params, track_index, play_next=False):
     provider = validate_provider(provider)
     raw = fetch_raw_track(method, params, track_index)
+    return enqueue_raw_track(raw, play_next=play_next)
+
+
+def play_raw_track(raw):
+    """Play a single track without dumping its entire playlist/album into the queue.
+    Replaces any previously quick-played track so browsing/clicking tracks never piles up in the queue."""
     raw_path = str(raw.get("path") or "")
     prev_path = load_quickplay_path()
 
@@ -605,6 +847,12 @@ def play_single_track(provider, method, params, track_index):
 
     save_quickplay_path(raw_path)
     return build_snapshot()
+
+
+def play_single_track(provider, method, params, track_index):
+    provider = validate_provider(provider)
+    raw = fetch_raw_track(method, params, track_index)
+    return play_raw_track(raw)
 
 
 def enqueue_collection(provider, method, params):
@@ -667,6 +915,26 @@ def main():
             if len(args) < 3:
                 raise RuntimeError("usage: album-tracks <provider> <album_id>")
             out = fetch_album_tracks(args[1], args[2])
+        elif cmd == "search":
+            if len(args) < 3:
+                raise RuntimeError("usage: search <provider> <query>")
+            out = search_provider(args[1], args[2])
+        elif cmd == "play-search-track":
+            if len(args) < 4:
+                raise RuntimeError("usage: play-search-track <provider> <query> <index>")
+            prov = validate_provider(args[1])
+            q = clean(args[2], 120)
+            ensure_running()
+            raw = load_search_raw_item(prov, q, int(args[3]))
+            out = play_raw_track(raw)
+        elif cmd == "enqueue-search-track":
+            if len(args) < 4:
+                raise RuntimeError("usage: enqueue-search-track <provider> <query> <index> [--next]")
+            prov = validate_provider(args[1])
+            q = clean(args[2], 120)
+            ensure_running()
+            raw = load_search_raw_item(prov, q, int(args[3]))
+            out = enqueue_raw_track(raw, play_next=("--next" in args[4:]))
         elif cmd == "play-queue":
             if len(args) < 2:
                 raise RuntimeError("usage: play-queue <index>")
@@ -839,6 +1107,23 @@ def main():
             snap = build_snapshot()
             remote_call("queue.shuffle", {"enabled": not snap.get("shuffle")}, timeout=5)
             out = build_snapshot()
+        elif cmd == "visualizers":
+            active, names = fetch_visualizers()
+            out = {"ok": True, "visualizer": active, "visualizers": names}
+        elif cmd == "set-visualizer":
+            if len(args) < 2:
+                raise RuntimeError("usage: set-visualizer <name>")
+            vis_res = set_visualizer_preset(args[1])
+            try:
+                out = build_snapshot()
+                out["visualizer"] = vis_res["visualizer"]
+                out["visualizers"] = vis_res["visualizers"]
+            except Exception:
+                out = vis_res
+        elif cmd == "next-visualizer":
+            out = step_visualizer_preset(1)
+        elif cmd == "prev-visualizer":
+            out = step_visualizer_preset(-1)
         elif cmd == "repeat":
             ensure_running()
             snap = build_snapshot()

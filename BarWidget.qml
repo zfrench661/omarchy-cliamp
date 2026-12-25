@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Services.Mpris
 import qs.Commons as Commons
 import qs.Ui
+import "Visualizers.js" as Visualizers
 
 BarWidget {
   id: root
@@ -17,6 +18,12 @@ BarWidget {
   property real energy: 0
   property bool eqRunning: false
   property bool popupOpen: false
+  property bool visualizerMenuOpen: false
+  property string visualizerPreset: "Rain"
+  property var visualizerPresets: Visualizers.FALLBACK_PRESETS
+  property var visState: ({ peaks: [] })
+  property string visStdoutBuf: ""
+  property var pendingVisArgs: null
 
   readonly property color barForeground: root.bar ? root.bar.barForeground : Commons.Color.foreground
   readonly property bool barVisibleOnScreen: root.visible
@@ -34,28 +41,38 @@ BarWidget {
   }
 
   readonly property string eqScriptPath: urlToLocalPath(Qt.resolvedUrl("eq_stream.py"))
+  readonly property string ctlScriptPath: urlToLocalPath(Qt.resolvedUrl("cliamp_ctl.py"))
 
   Commons.Translations {
     id: strings
     directory: Qt.resolvedUrl("i18n")
   }
 
-  readonly property bool opened: popupOpen
+  readonly property bool opened: popupOpen || visualizerMenuOpen
 
   function open() {
+    visualizerMenuOpen = false
     popupOpen = true
   }
 
   function close() {
     popupOpen = false
+    visualizerMenuOpen = false
   }
 
   function togglePopup() {
+    visualizerMenuOpen = false
     popupOpen = !popupOpen
+  }
+
+  function toggleVisualizerMenu() {
+    popupOpen = false
+    visualizerMenuOpen = !visualizerMenuOpen
   }
 
   function openFullTui() {
     popupOpen = false
+    visualizerMenuOpen = false
     var cmd = "if [ -x \"$HOME/.local/bin/cliamp-open\" ]; then exec \"$HOME/.local/bin/cliamp-open\"; else exec omarchy-launch-tui --title=cliamp cliamp; fi"
     if (root.bar && typeof root.bar.run === "function") {
       root.bar.run(cmd)
@@ -108,76 +125,61 @@ BarWidget {
     else rainCanvas.requestPaint()
   }
 
-  function paintRain(ctx, canvasWidth, canvasHeight, cols, rows) {
-    ctx.clearRect(0, 0, canvasWidth, canvasHeight)
-    if (cols <= 0 || rows <= 0) return
-
-    var colPitch = canvasWidth / cols
-    var barW = Math.max(1.5, Math.min(2.5, colPitch * 0.52))
-    var rowH = canvasHeight / rows
-    var tick = Math.floor(root.frame / 2)
-
-    var fg = root.barForeground
-    var acc = Commons.Color.accent
-
-    var headCol = Qt.rgba(Math.min(1, fg.r * 1.08), Math.min(1, fg.g * 1.08), Math.min(1, fg.b * 1.08), 0.98)
-    var bodyCol = Qt.rgba(acc.r, acc.g, acc.b, 0.86)
-    var tailCol = Qt.rgba(
-      Math.min(1, (fg.r + acc.r) * 0.5),
-      Math.min(1, (fg.g + acc.g) * 0.55),
-      Math.min(1, (fg.b + acc.b) * 0.55),
-      0.44
+  function paintVisualizer(ctx, canvasWidth, canvasHeight, cols, rows) {
+    Visualizers.paint(
+      root.visualizerPreset,
+      ctx,
+      canvasWidth,
+      canvasHeight,
+      cols,
+      rows,
+      root.bars,
+      root.energy,
+      root.frame,
+      root.barForeground,
+      Commons.Color.accent,
+      root.visState
     )
-    var baseCol = Qt.rgba(acc.r, acc.g, acc.b, 0.18)
+  }
 
-    for (var c = 0; c < cols; c++) {
-      var srcIdx = root.bars && root.bars.length > 0
-        ? Math.min(root.bars.length - 1, Math.floor(c * root.bars.length / cols))
-        : c
-      var level = (root.bars && srcIdx < root.bars.length) ? Number(root.bars[srcIdx] || 0) : 0
-      var effLevel = root.energy > 0.015 ? Math.max(0.22, Math.min(1.0, level * 1.15)) : 0.16
-
-      var seed = (c * 7919 + 104729) >>> 0
-      var speed = 1 + (seed % 2)
-      var dropLen = 3 + (Math.floor(seed / 7) % 2)
-      var cycleLen = rows + 2
-      var offset1 = Math.floor(seed / 13) % cycleLen
-      var offset2 = (offset1 + Math.floor(cycleLen / 2)) % cycleLen
-      var pos1 = (Math.floor(tick / speed) + offset1) % cycleLen
-      var pos2 = (Math.floor(tick / speed) + offset2) % cycleLen
-
-      var x = c * colPitch + Math.max(0, (colPitch - barW) * 0.5)
-      var drewInCol = false
-
-      for (var r = 0; r < rows; r++) {
-        var rowNorm = (rows - 1 - r) / rows
-        if (rowNorm >= effLevel) continue
-
-        var d1 = pos1 - r
-        var d2 = (effLevel > 0.45) ? (pos2 - r) : -1
-        var dist = (d1 >= 0 && d1 < dropLen) ? d1 : ((d2 >= 0 && d2 < dropLen) ? d2 : -1)
-
-        var y = Math.round(r * rowH)
-        if (dist === 0) {
-          ctx.fillStyle = headCol
-          ctx.fillRect(x, y, barW, Math.max(2, Math.ceil(rowH)))
-          drewInCol = true
-        } else if (dist === 1) {
-          ctx.fillStyle = bodyCol
-          ctx.fillRect(x, y, barW, Math.max(2, Math.floor(rowH)))
-          drewInCol = true
-        } else if (dist >= 2 && dist < dropLen) {
-          ctx.fillStyle = tailCol
-          ctx.fillRect(x, y + 1, Math.max(1, barW * 0.75), Math.max(1, Math.floor(rowH * 0.65)))
-          drewInCol = true
-        }
-      }
-
-      if (!drewInCol) {
-        ctx.fillStyle = baseCol
-        ctx.fillRect(x, Math.round((rows - 1) * rowH) + 1, barW, 1.5)
-      }
+  function runVisCtl(args) {
+    if (visProc.running) {
+      root.pendingVisArgs = args
+      return
     }
+    root.visStdoutBuf = ""
+    visProc.command = ["python3", "-I", root.ctlScriptPath].concat(args)
+    visProc.running = true
+  }
+
+  function syncVisualizerFromPopup(name, list) {
+    if (Array.isArray(list) && list.length > 0) root.visualizerPresets = list
+    if (name && String(name) !== "" && String(name) !== root.visualizerPreset) {
+      root.visualizerPreset = String(name)
+    }
+  }
+
+  function setVisualizer(name) {
+    var target = String(name || "").trim()
+    if (target === "") return
+    root.visualizerPreset = target
+    root.runVisCtl(["set-visualizer", target])
+  }
+
+  function stepVisualizer(delta) {
+    var list = (root.visualizerPresets && root.visualizerPresets.length > 0)
+      ? root.visualizerPresets
+      : Visualizers.FALLBACK_PRESETS
+    var idx = list.indexOf(root.visualizerPreset)
+    if (idx < 0) idx = 0
+    var step = delta < 0 ? -1 : 1
+    var nextName = String(list[(idx + step + list.length) % list.length])
+    root.setVisualizer(nextName)
+    return nextName
+  }
+
+  function visualizerTooltip() {
+    return root.safeTip(strings.t("tooltip.visualizerBar").arg(root.visualizerPreset))
   }
 
   function parseFrame(line) {
@@ -202,6 +204,12 @@ BarWidget {
 
   onBarForegroundChanged: requestEqPaint()
   onVerticalChanged: requestEqPaint()
+  onVisualizerPresetChanged: {
+    root.visState = ({ peaks: [] })
+    root.requestEqPaint()
+  }
+
+  Component.onCompleted: root.runVisCtl(["visualizers"])
 
   Connections {
     target: Commons.Color
@@ -209,15 +217,46 @@ BarWidget {
   }
 
   Process {
+    id: visProc
+    running: false
+    stdout: SplitParser {
+      splitMarker: "\n"
+      onRead: function(line) { root.visStdoutBuf += line }
+    }
+    onExited: {
+      var raw = root.visStdoutBuf.trim()
+      root.visStdoutBuf = ""
+      if (raw !== "") {
+        try {
+          var obj = JSON.parse(raw)
+          if (obj && obj.ok) {
+            if (Array.isArray(obj.visualizers) && obj.visualizers.length > 0) {
+              root.visualizerPresets = obj.visualizers
+            }
+            if (obj.visualizer && String(obj.visualizer) !== "" && !root.pendingVisArgs) {
+              root.visualizerPreset = String(obj.visualizer)
+            }
+          }
+        } catch (e) {}
+      }
+      if (root.pendingVisArgs) {
+        var nextArgs = root.pendingVisArgs
+        root.pendingVisArgs = null
+        root.runVisCtl(nextArgs)
+      }
+    }
+  }
+
+  Process {
     id: eqProc
-    running: root.barVisibleOnScreen
+    running: root.barVisibleOnScreen && root.visualizerPreset !== "None"
     command: ["python3", "-u", root.eqScriptPath]
     stdout: SplitParser {
       onRead: function(line) { root.parseFrame(line) }
     }
     onExited: {
       root.eqRunning = false
-      if (root.barVisibleOnScreen) restartTimer.restart()
+      if (root.barVisibleOnScreen && root.visualizerPreset !== "None") restartTimer.restart()
     }
   }
 
@@ -226,7 +265,7 @@ BarWidget {
     interval: 2000
     repeat: false
     onTriggered: {
-      if (root.barVisibleOnScreen && !eqProc.running) eqProc.running = true
+      if (root.barVisibleOnScreen && root.visualizerPreset !== "None" && !eqProc.running) eqProc.running = true
     }
   }
 
@@ -257,28 +296,38 @@ BarWidget {
     anchors.verticalCenter: parent.verticalCenter
     spacing: Commons.Style.space(10)
 
-    // Cliamp "Rain" visualizer: falling head/body/tail rain streaks capped by live audio band levels
+    // Cliamp live audio visualizer (supports all Cliamp presets; scroll or middle-click to cycle)
     Canvas {
       id: rainCanvas
       width: root.count * Math.max(3, Math.round(Commons.Style.space(4)))
       height: Math.max(Commons.Style.space(16), root.barSize - Commons.Style.space(6))
       anchors.verticalCenter: parent.verticalCenter
-      antialiasing: false
+      antialiasing: true
 
       MouseArea {
         anchors.fill: parent
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: function(mouse) {
-          if (mouse.button === Qt.RightButton) root.openFullTui()
-          else root.togglePopup()
+          if (mouse.button === Qt.RightButton) {
+            if (root.bar) root.bar.hideTooltip(root)
+            root.toggleVisualizerMenu()
+          } else if (mouse.button === Qt.MiddleButton) {
+            root.stepVisualizer(1)
+            if (root.bar) root.bar.showTooltip(root, root.visualizerTooltip())
+          } else root.togglePopup()
         }
-        onEntered: if (root.bar) root.bar.showTooltip(root, root.hasMedia ? root.safeTip(root.displayTrack) : strings.t("tooltip.openPopup"))
+        onWheel: function(wheel) {
+          if (wheel.angleDelta.y === 0) return
+          root.stepVisualizer(wheel.angleDelta.y > 0 ? -1 : 1)
+          if (root.bar) root.bar.showTooltip(root, root.visualizerTooltip())
+        }
+        onEntered: if (root.bar) root.bar.showTooltip(root, root.visualizerTooltip())
         onExited: if (root.bar) root.bar.hideTooltip(root)
       }
 
-      onPaint: root.paintRain(getContext("2d"), width, height, root.count, 7)
+      onPaint: root.paintVisualizer(getContext("2d"), width, height, root.count, 7)
     }
 
     // Subtle divider between Rain EQ and transport controls
@@ -480,22 +529,32 @@ BarWidget {
       width: Math.max(Commons.Style.space(16), root.barSize - Commons.Style.space(6))
       height: Commons.Style.space(22)
       anchors.horizontalCenter: parent.horizontalCenter
-      antialiasing: false
+      antialiasing: true
 
       MouseArea {
         anchors.fill: parent
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: function(mouse) {
-          if (mouse.button === Qt.RightButton) root.openFullTui()
-          else root.togglePopup()
+          if (mouse.button === Qt.RightButton) {
+            if (root.bar) root.bar.hideTooltip(root)
+            root.toggleVisualizerMenu()
+          } else if (mouse.button === Qt.MiddleButton) {
+            root.stepVisualizer(1)
+            if (root.bar) root.bar.showTooltip(root, root.visualizerTooltip())
+          } else root.togglePopup()
         }
-        onEntered: if (root.bar) root.bar.showTooltip(root, root.hasMedia ? root.safeTip(root.displayTrack) : strings.t("tooltip.openPopup"))
+        onWheel: function(wheel) {
+          if (wheel.angleDelta.y === 0) return
+          root.stepVisualizer(wheel.angleDelta.y > 0 ? -1 : 1)
+          if (root.bar) root.bar.showTooltip(root, root.visualizerTooltip())
+        }
+        onEntered: if (root.bar) root.bar.showTooltip(root, root.visualizerTooltip())
         onExited: if (root.bar) root.bar.hideTooltip(root)
       }
 
-      onPaint: root.paintRain(getContext("2d"), width, height, 6, 6)
+      onPaint: root.paintVisualizer(getContext("2d"), width, height, 6, 6)
     }
 
     Rectangle {
@@ -536,6 +595,23 @@ BarWidget {
         onExited: if (root.bar) root.bar.hideTooltip(root)
       }
     }
+  }
+
+  QtObject {
+    id: visMenuOwner
+    function close() { root.visualizerMenuOpen = false }
+  }
+
+  VisualizerMenu {
+    id: visualizerMenu
+    anchorItem: root.vertical ? verticalRainCanvas : rainCanvas
+    bar: root.bar
+    owner: visMenuOwner
+    strings: strings
+    open: root.visualizerMenuOpen
+    activePreset: root.visualizerPreset
+    presets: root.visualizerPresets
+    onPresetSelected: function(name) { root.setVisualizer(name) }
   }
 
   CliampPopup {

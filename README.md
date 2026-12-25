@@ -6,11 +6,11 @@ An Omarchy shell bar widget (`omarchy-shell` / Quickshell) featuring a live Pipe
 
 ## Features
 
-- **Live Rain EQ visualizer** powered by `parec` (`@DEFAULT_MONITOR@`) and a lightweight Python/NumPy FFT stream — pauses automatically when the bar is hidden, locked, or covered by a fullscreen window.
+- **Live audio visualizer with all 45 Cliamp presets** (`Rain`, `Bars`, `ClassicPeak`, `ClassicLED`, `Bricks`, `Wave`, `Mirror`, `Stereo`, `Flame`, `Matrix`, `Sakura`, `Heartbeat`, `Omarchy`, `WaveSheet`, `IonCloud`, `None`, and more) powered by `parec` (`@DEFAULT_MONITOR@`) and a lightweight Python/NumPy FFT stream — syncs directly with Cliamp's active visualizer setting and pauses automatically when set to `None`, hidden, locked, or covered by a fullscreen window.
 - **Horizontal & vertical bar support** (`top`, `bottom`, `left`, `right`) with `fixedEdge`-aware alignment and transparent bar contrast via `bar.barForeground`.
 - **MPRIS transport & marquee** right in the bar (Previous / Play-Pause / Next, optional compact rounded album artwork thumbnail, mouse wheel to skip, left-click to open the popup, right-click to open the Cliamp TUI).
 - **Album artwork everywhere** — rounded album cover & album subtitle in the Now-Playing header, cover thumbnails in Queue & Playlist track lists, album cover in Album drill-down headers, and an optional compact thumbnail in the horizontal bar (falls back cleanly to themed icons when a track has no art).
-- **Scrollable Cliamp popup switcher** with horizontal tab scrolling (mouse wheel, trackpad swipe, drag, and `<` / `>` arrow buttons), Queue / Spotify / Local / Navidrome (Artists / Albums / Playlists) / Radio / YT Music browsing, shuffle, repeat, and refresh.
+- **Scrollable Cliamp popup switcher** with horizontal tab scrolling (mouse wheel, trackpad swipe, drag, and `<` / `>` arrow buttons), Queue / Spotify / Local / Navidrome (Artists / Albums / Playlists) / Radio / YT Music browsing, live search on Spotify, Navidrome & YouTube tabs, shuffle, repeat, and refresh.
 
 ## Dependencies
 
@@ -42,13 +42,16 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 ## Usage
 
 - **Left-click** the visualizer or track label: open/close the Cliamp switcher popup.
-- **Right-click** the visualizer or track label: open or focus the Cliamp TUI window.
+- **Right-click** the visualizer: open the **Visualizer preset dropdown** with miniature graphic previews for all 45 Cliamp presets (hover any preset to animate its preview, click to switch live).
+- **Right-click** the track label: open or focus the Cliamp TUI window.
+- **Scroll or middle-click** on the visualizer: quick-cycle through all 45 Cliamp visualizer presets live (syncs with Cliamp).
 - **Mouse wheel** on the track label (or vertical bar play button): previous / next track.
 - **Inside the popup**:
   - Scroll the source tabs left/right with the mouse wheel, trackpad swipe, or `<` / `>` arrow buttons.
   - **Click and drag** any tab (including **Queue**) left or right to reorder your bar (order is saved automatically).
   - **Right-click** any source tab (or the source bar) to open a menu to **remove** a source, **add** any provider available in `cliamp` (e.g. Radio, Podcasts, YouTube, Navidrome, Spotify, Local), or **reset** defaults.
   - **Hover** over any control or button (refresh, shuffle, repeat, transport, tabs, quick-play) to see a tooltip.
+  - **Search** directly on the **Spotify**, **Navidrome**, and **YouTube / YT Music** tabs (type to search with debounce or press Enter; click Spotify albums to browse tracks or Navidrome/YouTube tracks to play immediately; right-click any result to play next or add to queue).
   - **Left-click** a song inside a playlist or album to play just that track without dumping the whole list into your queue (use **Play all** or the play icon on a playlist/album to load the whole list).
   - **Right-click** any song in the **Queue** tab for a context menu (**Play now**, **Play next**, **Remove from queue**, **Clear queue**).
   - **Right-click** any song (or playlist/album) in a provider list for a context menu (**Play now**, **Play next**, **Add to queue** / **Add all to queue**).

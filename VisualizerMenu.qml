@@ -1,0 +1,240 @@
+import QtQuick
+import qs.Commons as Commons
+import qs.Ui
+import "Visualizers.js" as Visualizers
+
+// Right-click dropdown for the bar visualizer showing all Cliamp presets
+// with a miniature graphic preview beside each name.
+PopupCard {
+  id: menu
+
+  property var strings: null
+  property string activePreset: "Rain"
+  property var presets: Visualizers.FALLBACK_PRESETS
+
+  signal presetSelected(string name)
+
+  function tr(key, fallback) {
+    return strings ? strings.t(key) : (fallback || key)
+  }
+
+  padding: Commons.Style.space(10)
+  contentWidth: menu.fittedContentWidth(Commons.Style.space(268))
+  contentHeight: menu.cappedContentHeight(Commons.Style.space(404))
+  borderSpec: Commons.Border.flat(
+    Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42),
+    1
+  )
+
+  onOpenChanged: {
+    if (open) {
+      var idx = (presets || []).indexOf(activePreset)
+      if (idx >= 0) {
+        Qt.callLater(function() {
+          if (menu.open) presetList.positionViewAtIndex(idx, ListView.Center)
+        })
+      }
+    }
+  }
+
+  Item {
+    id: menuBody
+    anchors.fill: parent
+    LayoutMirroring.enabled: Commons.I18n.rightToLeft
+    LayoutMirroring.childrenInherit: true
+
+    readonly property var baseSample: [0.42, 0.78, 0.96, 0.84, 0.62, 0.92, 0.74, 0.56, 0.82, 0.60, 0.44, 0.32]
+
+    // Header: title + active preset name
+    Row {
+      id: headerRow
+      anchors.top: parent.top
+      anchors.left: parent.left
+      anchors.right: parent.right
+      height: Commons.Style.space(24)
+      spacing: Commons.Style.space(8)
+
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: menu.tr("menu.visualizerTitle", "Visualizer")
+        color: Commons.Color.popups.text
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.body
+        font.bold: true
+      }
+
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(Commons.Style.space(40), parent.width - Commons.Style.space(86))
+        horizontalAlignment: Text.AlignRight
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
+        text: menu.activePreset
+        color: Commons.Color.accent
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.caption
+        font.bold: true
+      }
+    }
+
+    Rectangle {
+      id: headerSep
+      anchors.top: headerRow.bottom
+      anchors.topMargin: Commons.Style.space(6)
+      anchors.left: parent.left
+      anchors.right: parent.right
+      height: 1
+      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+    }
+
+    ListView {
+      id: presetList
+      anchors.top: headerSep.bottom
+      anchors.topMargin: Commons.Style.space(6)
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      clip: true
+      spacing: Commons.Style.space(3)
+      boundsBehavior: Flickable.StopAtBounds
+      model: menu.presets
+
+      delegate: Rectangle {
+        id: presetRow
+        required property var modelData
+        required property int index
+
+        readonly property string presetName: String(modelData || "")
+        readonly property bool isActive: presetName === menu.activePreset
+        readonly property bool hovered: rowMouse.containsMouse
+
+        width: presetList.width
+        height: Commons.Style.space(34)
+        radius: Math.max(4, Commons.Style.cornerRadius - 2)
+        color: isActive
+          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
+          : (hovered
+              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.03))
+        border.width: isActive ? 1 : 0
+        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.48)
+
+        MouseArea {
+          id: rowMouse
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: menu.presetSelected(presetRow.presetName)
+        }
+
+        Row {
+          anchors.fill: parent
+          anchors.leftMargin: Commons.Style.space(6)
+          anchors.rightMargin: Commons.Style.space(8)
+          spacing: Commons.Style.space(10)
+
+          // Small live-rendered graphic preview of this visualizer preset
+          Rectangle {
+            id: previewFrameBox
+            width: Commons.Style.space(52)
+            height: Commons.Style.space(22)
+            radius: Commons.Style.space(4)
+            anchors.verticalCenter: parent.verticalCenter
+            color: Qt.rgba(0, 0, 0, 0.28)
+            border.width: 1
+            border.color: presetRow.isActive
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45)
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+
+            Canvas {
+              id: previewCanvas
+              anchors.fill: parent
+              anchors.margins: Commons.Style.space(2)
+              antialiasing: true
+
+              property int tick: 18
+              property var previewState: ({ peaks: [0.55, 0.88, 0.98, 0.90, 0.72, 0.95, 0.82, 0.68, 0.88, 0.70, 0.56, 0.42] })
+
+              function sampleBarsFor(t) {
+                var out = []
+                for (var i = 0; i < menuBody.baseSample.length; i++) {
+                  var b = menuBody.baseSample[i]
+                  var mod = 0.82 + 0.24 * Math.sin(t * 0.22 + i * 0.85)
+                  out.push(Math.max(0.12, Math.min(1.0, b * mod)))
+                }
+                return out
+              }
+
+              Timer {
+                interval: 55
+                repeat: true
+                running: menu.open && presetRow.hovered && presetRow.presetName !== "None" && !Commons.Style.reduceMotion
+                onTriggered: {
+                  previewCanvas.tick += 1
+                  previewCanvas.requestPaint()
+                }
+              }
+
+              Connections {
+                target: Commons.Color
+                function onAccentChanged() { previewCanvas.requestPaint() }
+              }
+
+              onWidthChanged: if (width > 0 && height > 0) requestPaint()
+              onHeightChanged: if (width > 0 && height > 0) requestPaint()
+
+              onPaint: {
+                if (width <= 0 || height <= 0) return
+                Visualizers.paint(
+                  presetRow.presetName,
+                  getContext("2d"),
+                  width,
+                  height,
+                  12,
+                  5,
+                  sampleBarsFor(tick),
+                  presetRow.presetName === "None" ? 0 : 0.78,
+                  tick,
+                  Commons.Color.popups.text,
+                  Commons.Color.accent,
+                  previewState
+                )
+              }
+            }
+          }
+
+          Text {
+            width: Math.max(Commons.Style.space(60), parent.width - previewFrameBox.width - checkSlot.width - Commons.Style.space(20))
+            anchors.verticalCenter: parent.verticalCenter
+            elide: Text.ElideRight
+            textFormat: Text.PlainText
+            text: presetRow.presetName
+            color: presetRow.isActive || presetRow.hovered ? Commons.Color.accent : Commons.Color.popups.text
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.bodySmall
+            font.bold: presetRow.isActive
+          }
+
+          Item {
+            id: checkSlot
+            width: Commons.Style.space(16)
+            height: Commons.Style.space(16)
+            anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+              anchors.centerIn: parent
+              visible: presetRow.isActive
+              textFormat: Text.PlainText
+              text: "\u{F012C}"
+              color: Commons.Color.accent
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.bodySmall
+              font.bold: true
+            }
+          }
+        }
+      }
+    }
+  }
+}
