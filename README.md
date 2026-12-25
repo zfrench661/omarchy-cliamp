@@ -28,10 +28,10 @@ omarchy plugin add https://github.com/zfrench661/omarchy-cliamp --enable
 omarchy bar put io.github.zfrench661.cliamp --section left
 ```
 
-### Manual install
+### From a local checkout
 
 ```bash
-git clone https://github.com/zfrench661/omarchy-cliamp ~/.config/omarchy/plugins/io.github.zfrench661.cliamp
+cp -r . ~/.config/omarchy/plugins/io.github.zfrench661.cliamp
 omarchy plugin validate ~/.config/omarchy/plugins/io.github.zfrench661.cliamp
 omarchy-shell shell rescanPlugins
 omarchy plugin enable io.github.zfrench661.cliamp
