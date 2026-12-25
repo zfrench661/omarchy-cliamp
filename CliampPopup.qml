@@ -105,7 +105,7 @@ KeyboardPanel {
   property bool manualRefreshPending: false
 
   function showTip(item, text) {
-    if (!item || !text || popup.contextMenuOpen || tabStrip.dragActive) {
+    if (!item || !text || popup.contextMenuOpen || tabStrip.dragActive || listContainer.dragActive) {
       hideTip(item)
       return
     }
@@ -215,6 +215,18 @@ KeyboardPanel {
         action: "play-next-queue",
         payload: { index: qIdx, title: qTitle }
       })
+      var qSrc = String(rowData.sourceName || "")
+      if (qSrc !== "") {
+        var qIsVid = !!rowData.sourceIsVideo
+        items.push({
+          kind: "action",
+          icon: qIsVid ? "\u{F0567}" : "\u{F03CC}",
+          label: popup.sourceOpenLabel(qSrc, qIsVid),
+          danger: false,
+          action: "open-source-queue",
+          payload: { index: qIdx, title: qTitle }
+        })
+      }
       items.push({
         kind: "action",
         icon: "\u{F0156}",
@@ -259,6 +271,85 @@ KeyboardPanel {
         action: "enqueue-drill-track",
         payload: { mode: popup.drillMode, provider: popup.drillProvider, id: popup.drillId, index: tIdx, title: tTitle, next: false }
       })
+      if (popup.activeTab === "podcast" && popup.drillMode === "album") {
+        items.push({
+          kind: "action",
+          icon: "\u{F0567}",
+          label: popup.sourceOpenLabel(popup.drillId, true),
+          danger: false,
+          action: "open-video-album",
+          payload: { provider: popup.drillProvider, id: popup.drillId, index: tIdx, title: tTitle }
+        })
+      } else if (popup.hasExternalSource(popup.drillProvider)) {
+        var drillIsVid = (popup.drillProvider === "yt" || popup.drillProvider === "youtube")
+        items.push({
+          kind: "action",
+          icon: drillIsVid ? "\u{F0567}" : "\u{F03CC}",
+          label: popup.sourceOpenLabel(popup.drillProvider, drillIsVid),
+          danger: false,
+          action: popup.drillMode === "album" ? "open-video-album" : "open-video-playlist",
+          payload: { provider: popup.drillProvider, id: popup.drillId, index: tIdx, title: tTitle }
+        })
+      }
+      if (popup.canCreatePlaylist) {
+        items.push({
+          kind: "action",
+          icon: "\u{F0CB8}",
+          label: popup.tr("menu.addToPlaylist", "Add to playlist…"),
+          danger: false,
+          action: "pick-playlist-for-track",
+          payload: {
+            targetProvider: popup.activeTab,
+            sourceKind: popup.drillMode,
+            sourceProvider: popup.drillProvider,
+            sourceRef: popup.drillId,
+            index: tIdx,
+            title: tTitle
+          }
+        })
+      }
+      if (popup.drillMode === "playlist") {
+        items.push({ kind: "separator" })
+        if (!!rowData.hidden) {
+          items.push({
+            kind: "action",
+            icon: "\u{F0208}",
+            label: popup.tr("menu.unhideTrack", "Unhide track"),
+            danger: false,
+            action: "unhide-track",
+            payload: { provider: popup.drillProvider, id: popup.drillId, key: String(rowData.trackKey || ""), title: tTitle }
+          })
+          if (popup.drillHiddenCount > 1) {
+            items.push({
+              kind: "action",
+              icon: "\u{F0208}",
+              label: popup.tr("menu.unhideAll", "Unhide all (%1)").arg(Commons.I18n.formatNumber(popup.drillHiddenCount)),
+              danger: false,
+              action: "unhide-all",
+              payload: { provider: popup.drillProvider, id: popup.drillId }
+            })
+          }
+        } else {
+          items.push({
+            kind: "action",
+            icon: "\u{F0209}",
+            label: popup.tr("menu.hideFromPlaylist", "Hide from playlist"),
+            danger: false,
+            action: "hide-track",
+            payload: { provider: popup.drillProvider, id: popup.drillId, key: String(rowData.trackKey || ""), title: tTitle }
+          })
+        }
+        if (popup.drillCanDelete) {
+          items.push({
+            kind: "action",
+            icon: "\u{F0156}",
+            label: popup.tr("menu.removeFromPlaylist", "Remove from playlist"),
+            danger: true,
+            action: "remove-from-playlist",
+            payload: { provider: popup.drillProvider, id: popup.drillId, index: tIdx, title: tTitle }
+          })
+        }
+      }
     } else if (popup.searchActive && !popup.inDrillDown && rowKind === "track") {
       var sIdx = Number(rowData.index)
       var sTitle = String(rowData.title || "")
@@ -287,7 +378,32 @@ KeyboardPanel {
         action: "enqueue-search-track",
         payload: { provider: sProv, query: popup.searchQuery, index: sIdx, title: sTitle, next: false }
       })
+      if (popup.canCreatePlaylist) {
+        items.push({
+          kind: "action",
+          icon: "\u{F0CB8}",
+          label: popup.tr("menu.addToPlaylist", "Add to playlist…"),
+          danger: false,
+          action: "pick-playlist-for-track",
+          payload: {
+            targetProvider: popup.activeTab,
+            sourceKind: "search",
+            sourceProvider: sProv,
+            sourceRef: popup.searchQuery,
+            index: sIdx,
+            title: sTitle
+          }
+        })
+      }
       if (popup.activeTab === "podcast") {
+        items.push({
+          kind: "action",
+          icon: "\u{F0567}",
+          label: popup.sourceOpenLabel(rowData.source || rowData.id, true),
+          danger: false,
+          action: "open-video-search",
+          payload: { provider: sProv, query: popup.searchQuery, index: sIdx, title: sTitle }
+        })
         var sPodId = String(rowData.id || "")
         items.push({ kind: "separator" })
         if (sPodId !== "" && popup.isPodcastSaved(sPodId)) {
@@ -309,6 +425,16 @@ KeyboardPanel {
             payload: { query: popup.searchQuery, index: sIdx, title: sTitle }
           })
         }
+      } else if (popup.hasExternalSource(sProv)) {
+        var sIsVid = (sProv === "yt" || sProv === "youtube")
+        items.push({
+          kind: "action",
+          icon: sIsVid ? "\u{F0567}" : "\u{F03CC}",
+          label: popup.sourceOpenLabel(sProv, sIsVid),
+          danger: false,
+          action: "open-video-search",
+          payload: { provider: sProv, query: popup.searchQuery, index: sIdx, title: sTitle }
+        })
       }
     } else if (popup.activeTab === "podcast" && !popup.searchActive && !popup.inDrillDown && rowKind === "track") {
       var spId = String(rowData.id || "")
@@ -337,6 +463,22 @@ KeyboardPanel {
         action: "enqueue-saved-podcast",
         payload: { id: spId, title: spTitle, next: false }
       })
+      items.push({
+        kind: "action",
+        icon: "\u{F0567}",
+        label: popup.sourceOpenLabel(rowData.source || rowData.provider || rowData.id, true),
+        danger: false,
+        action: "open-video-saved",
+        payload: { id: spId, title: spTitle }
+      })
+      items.push({
+        kind: "action",
+        icon: "\u{F04BA}",
+        label: popup.tr("menu.sortPodcasts", "Sort podcasts…"),
+        danger: false,
+        action: "open-playlist-sort-submenu",
+        payload: { provider: "podcast" }
+      })
       items.push({ kind: "separator" })
       items.push({
         kind: "action",
@@ -356,7 +498,7 @@ KeyboardPanel {
         label: popup.tr("menu.open", "Open"),
         danger: false,
         action: "open-collection",
-        payload: { rowKind: rowKind, provider: prov, id: cid, name: cname }
+        payload: { rowKind: rowKind, provider: prov, id: cid, name: cname, writable: !!rowData.writable, canRemoveTrack: !!rowData.canRemoveTrack }
       })
       items.push({
         kind: "action",
@@ -374,6 +516,35 @@ KeyboardPanel {
         action: "enqueue-collection",
         payload: { rowKind: rowKind, provider: prov, id: cid, name: cname }
       })
+      if (popup.activeTab !== "podcast" && (prov === "spotify" || ((prov === "ytmusic" || prov === "yt" || prov === "youtube") && rowKind === "playlist" && cid.indexOf("local-yt:") !== 0))) {
+        items.push({
+          kind: "action",
+          icon: "\u{F03CC}",
+          label: popup.sourceOpenLabel(prov, false),
+          danger: false,
+          action: "open-source-collection",
+          payload: { provider: prov, rowKind: rowKind, id: cid, name: cname }
+        })
+      }
+      if (rowKind === "playlist" && !popup.inDrillDown && !popup.searchActive && popup.activeTab !== "podcast") {
+        items.push({
+          kind: "action",
+          icon: "\u{F04BA}",
+          label: popup.tr("menu.sortPlaylists", "Sort playlists…"),
+          danger: false,
+          action: "open-playlist-sort-submenu",
+          payload: { provider: prov }
+        })
+      } else if (popup.activeTab === "podcast" && !popup.inDrillDown && !popup.searchActive) {
+        items.push({
+          kind: "action",
+          icon: "\u{F04BA}",
+          label: popup.tr("menu.sortPodcasts", "Sort podcasts…"),
+          danger: false,
+          action: "open-playlist-sort-submenu",
+          payload: { provider: "podcast" }
+        })
+      }
       if (popup.activeTab === "podcast" && !popup.inDrillDown) {
         items.push({ kind: "separator" })
         if (popup.searchActive) {
@@ -406,6 +577,51 @@ KeyboardPanel {
             payload: { id: cid, title: cname }
           })
         }
+      } else if (rowKind === "playlist") {
+        if (popup.canHidePlaylists || !!rowData.canDelete) {
+          items.push({ kind: "separator" })
+        }
+        if (popup.canHidePlaylists) {
+          if (!!rowData.hidden) {
+            items.push({
+              kind: "action",
+              icon: "\u{F0208}",
+              label: popup.tr("menu.unhidePlaylist", "Unhide playlist"),
+              danger: false,
+              action: "unhide-playlist",
+              payload: { provider: prov, id: cid, name: cname }
+            })
+            if (popup.currentHiddenPlaylistsCount > 1) {
+              items.push({
+                kind: "action",
+                icon: "\u{F0208}",
+                label: popup.tr("menu.unhideAll", "Unhide all (%1)").arg(Commons.I18n.formatNumber(popup.currentHiddenPlaylistsCount)),
+                danger: false,
+                action: "unhide-all-playlists",
+                payload: { provider: prov }
+              })
+            }
+          } else {
+            items.push({
+              kind: "action",
+              icon: "\u{F0209}",
+              label: popup.tr("menu.hidePlaylist", "Hide playlist"),
+              danger: false,
+              action: "hide-playlist",
+              payload: { provider: prov, id: cid, name: cname }
+            })
+          }
+        }
+        if (!!rowData.canDelete) {
+          items.push({
+            kind: "action",
+            icon: "\u{F0156}",
+            label: popup.tr("menu.deletePlaylist", "Delete playlist"),
+            danger: true,
+            action: "delete-playlist",
+            payload: { provider: prov, id: cid, name: cname }
+          })
+        }
       }
     } else if (rowKind === "artist") {
       items.push({
@@ -419,6 +635,136 @@ KeyboardPanel {
     }
 
     openContextMenu(sourceItem, localX, localY, items)
+  }
+
+  function playlistSortLabel(mode) {
+    var m = String(mode || "default")
+    if (m === "name_asc") return popup.tr("sort.nameAsc", "Name (A–Z)")
+    if (m === "name_desc") return popup.tr("sort.nameDesc", "Name (Z–A)")
+    if (m === "custom") return popup.tr("sort.custom", "Custom order")
+    return popup.tr("sort.default", "Default order")
+  }
+
+  function playlistSortIcon(mode) {
+    var m = String(mode || "default")
+    if (m === "name_asc") return "\u{F04BB}"
+    if (m === "name_desc") return "\u{F10D1}"
+    if (m === "custom") return "\u{F04E2}"
+    return "\u{F04BA}"
+  }
+
+  function buildPlaylistSortMenuItems(prov) {
+    var p = String(prov || popup.activeTab)
+    var isPod = (p === "podcast")
+    var curMode = String((popup.playlistSortModeByProvider || {})[p] || "default")
+    var hasCustom = !!((popup.playlistHasCustomByProvider || {})[p])
+    var items = [
+      { kind: "header", label: isPod ? popup.tr("menu.sortPodcastsHeader", "Sort podcasts") : popup.tr("menu.sortPlaylistsHeader", "Sort playlists") },
+      {
+        kind: "action",
+        icon: curMode === "default" ? "\u{F012C}" : "\u{F04BA}",
+        label: isPod ? popup.tr("sort.defaultPodcast", "By creator (default)") : popup.tr("sort.default", "Default order"),
+        active: curMode === "default",
+        danger: false,
+        action: "set-playlist-sort",
+        payload: { provider: p, mode: "default" }
+      },
+      {
+        kind: "action",
+        icon: curMode === "name_asc" ? "\u{F012C}" : "\u{F04BB}",
+        label: popup.tr("sort.nameAsc", "Name (A–Z)"),
+        active: curMode === "name_asc",
+        danger: false,
+        action: "set-playlist-sort",
+        payload: { provider: p, mode: "name_asc" }
+      },
+      {
+        kind: "action",
+        icon: curMode === "name_desc" ? "\u{F012C}" : "\u{F10D1}",
+        label: popup.tr("sort.nameDesc", "Name (Z–A)"),
+        active: curMode === "name_desc",
+        danger: false,
+        action: "set-playlist-sort",
+        payload: { provider: p, mode: "name_desc" }
+      }
+    ]
+    if (hasCustom) {
+      items.push({
+        kind: "action",
+        icon: curMode === "custom" ? "\u{F012C}" : "\u{F04E2}",
+        label: popup.tr("sort.custom", "Custom order"),
+        active: curMode === "custom",
+        danger: false,
+        action: "set-playlist-sort",
+        payload: { provider: p, mode: "custom" }
+      })
+    }
+    items.push({ kind: "separator" })
+    items.push({ kind: "info", label: isPod ? popup.tr("sort.dragHintPodcast", "Drag podcast icon up or down to reorder") : popup.tr("sort.dragHint", "Drag playlist icon up or down to reorder") })
+    if (hasCustom) {
+      items.push({
+        kind: "action",
+        icon: "\u{F0450}",
+        label: popup.tr("menu.resetPlaylistOrder", "Reset custom order"),
+        danger: false,
+        action: "reset-playlist-order",
+        payload: { provider: p }
+      })
+    }
+    return items
+  }
+
+  function openPlaylistSortMenu(sourceItem, localX, localY, prov) {
+    openContextMenu(sourceItem, localX, localY, buildPlaylistSortMenuItems(prov))
+  }
+
+  function openPlaylistSortSubmenu(prov) {
+    contextMenuItems = buildPlaylistSortMenuItems(prov)
+    contextMenuOpen = true
+  }
+
+  function openAddToPlaylistPicker(p) {
+    var targetProv = String(p.targetProvider || popup.activeTab)
+    var list = popup.playlistsByProvider[targetProv] || []
+    var items = []
+    items.push({ kind: "header", label: popup.tr("menu.addToPlaylistHeader", "Add to playlist") })
+    items.push({
+      kind: "action",
+      icon: "\u{F0415}",
+      label: popup.tr("menu.newPlaylist", "New playlist…"),
+      danger: false,
+      action: "start-create-playlist",
+      payload: ({})
+    })
+    items.push({ kind: "separator" })
+    var count = 0
+    for (var i = 0; i < list.length; i++) {
+      var pl = list[i]
+      if (!pl || !pl.writable || !pl.id || !!pl.hidden) continue
+      items.push({
+        kind: "action",
+        icon: "\u{F0CB8}",
+        label: String(pl.name || pl.id),
+        danger: false,
+        action: "add-to-playlist",
+        payload: {
+          targetProvider: targetProv,
+          targetId: String(pl.id),
+          targetName: String(pl.name || pl.id),
+          sourceKind: String(p.sourceKind || "search"),
+          sourceProvider: String(p.sourceProvider || targetProv),
+          sourceRef: String(p.sourceRef || ""),
+          index: Number(p.index),
+          title: String(p.title || "")
+        }
+      })
+      count++
+    }
+    if (count === 0) {
+      items.push({ kind: "info", label: popup.tr("menu.noWritablePlaylists", "No playlists yet — create one above") })
+    }
+    contextMenuItems = items
+    contextMenuOpen = true
   }
 
   function runContextMenuAction(entry) {
@@ -464,9 +810,87 @@ KeyboardPanel {
       case "enqueue-saved-podcast":
         popup.enqueueSavedPodcast(String(p.id), String(p.title || ""), !!p.next)
         break
+      case "pick-playlist-for-track":
+        popup.openAddToPlaylistPicker(p)
+        break
+      case "start-create-playlist":
+        popup.startCreatePlaylist()
+        break
+      case "add-to-playlist":
+        popup.addTrackToPlaylist(
+          String(p.targetProvider),
+          String(p.targetId),
+          String(p.targetName),
+          String(p.sourceKind),
+          String(p.sourceProvider),
+          String(p.sourceRef),
+          Number(p.index),
+          String(p.title || "")
+        )
+        break
+      case "remove-from-playlist":
+        popup.removeTrackFromPlaylist(String(p.provider), String(p.id), Number(p.index), String(p.title || ""))
+        break
+      case "hide-track":
+        popup.hideTrackInPlaylist(String(p.provider), String(p.id), String(p.key), String(p.title || ""))
+        break
+      case "unhide-track":
+        popup.unhideTrackInPlaylist(String(p.provider), String(p.id), String(p.key), String(p.title || ""))
+        break
+      case "unhide-all":
+        popup.unhideAllInPlaylist(String(p.provider), String(p.id))
+        break
+      case "toggle-show-hidden":
+        popup.showHiddenTracks = !popup.showHiddenTracks
+        break
+      case "delete-playlist":
+        popup.deletePlaylist(String(p.provider), String(p.id), String(p.name || ""))
+        break
+      case "hide-playlist":
+        popup.hidePlaylist(String(p.provider || popup.activeTab), String(p.id), String(p.name || ""))
+        break
+      case "unhide-playlist":
+        popup.unhidePlaylist(String(p.provider || popup.activeTab), String(p.id), String(p.name || ""))
+        break
+      case "unhide-all-playlists":
+        popup.unhideAllPlaylists(String(p.provider || popup.activeTab))
+        break
+      case "toggle-show-hidden-playlists":
+        popup.showHiddenPlaylists = !popup.showHiddenPlaylists
+        break
+      case "open-playlist-sort-submenu":
+        popup.openPlaylistSortSubmenu(String(p.provider || popup.activeTab))
+        break
+      case "set-playlist-sort":
+        popup.setPlaylistSortMode(String(p.provider || popup.activeTab), String(p.mode || "default"))
+        break
+      case "reset-playlist-order":
+        popup.resetPlaylistCustomOrder(String(p.provider || popup.activeTab))
+        break
+      case "open-video-current":
+        popup.openVideoCurrent()
+        break
+      case "open-source-queue":
+        popup.openSourceQueue(Number(p.index), String(p.title || ""))
+        break
+      case "open-video-playlist":
+        popup.openVideoPlaylist(String(p.provider), String(p.id), Number(p.index), String(p.title || ""))
+        break
+      case "open-video-album":
+        popup.openVideoAlbum(String(p.provider), String(p.id), Number(p.index), String(p.title || ""))
+        break
+      case "open-video-search":
+        popup.openVideoSearch(String(p.provider), String(p.query), Number(p.index), String(p.title || ""))
+        break
+      case "open-video-saved":
+        popup.openVideoSaved(String(p.id), String(p.title || ""))
+        break
+      case "open-source-collection":
+        popup.openSourceCollection(String(p.provider), String(p.rowKind), String(p.id), String(p.name || ""))
+        break
       case "open-collection":
         if (p.rowKind === "album") popup.openAlbumTracks(String(p.provider), String(p.id), String(p.name), popup.drillMode === "artist")
-        else popup.openPlaylistTracks(String(p.provider), String(p.id), String(p.name))
+        else popup.openPlaylistTracks(String(p.provider), String(p.id), String(p.name), !!p.writable, !!p.canRemoveTrack)
         break
       case "play-collection":
         if (p.rowKind === "album") popup.playAlbum(String(p.provider), String(p.id), 0)
@@ -500,10 +924,19 @@ KeyboardPanel {
   property var searchResults: []
   property bool searching: false
   property bool spotifySignedIn: false
+  property bool canWatchVideo: false
+  property string videoSource: ""
+  property bool videoSourceIsVideo: false
   property string podcastSearchFilter: "all"
+  property bool creatingPlaylist: false
+  property string pendingPlaylistName: ""
 
   // Cached collections
   property var playlistsByProvider: ({})
+  property var playlistSortModeByProvider: ({})
+  property var playlistHasCustomByProvider: ({})
+  property var hiddenPlaylistsCountByProvider: ({})
+  property bool showHiddenPlaylists: false
   property var navArtists: null
   property var navAlbums: null
 
@@ -514,6 +947,10 @@ KeyboardPanel {
   property string drillProvider: ""
   property string drillId: ""
   property string drillName: ""
+  property bool drillWritable: false
+  property bool drillCanDelete: false
+  property int drillHiddenCount: 0
+  property bool showHiddenTracks: false
   property string drillParentArtistId: ""
   property string drillParentArtistName: ""
   property var drillArtistAlbums: []
@@ -545,10 +982,17 @@ KeyboardPanel {
   }
   readonly property bool inDrillDown: activeTab !== "queue" && drillMode !== ""
   readonly property bool showNavSubTabs: activeTab === "navidrome" && !inDrillDown
-  readonly property bool isSearchTab: activeTab === "spotify" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube" || activeTab === "navidrome" || activeTab === "podcast"
+  readonly property bool isSearchTab: activeTab === "spotify" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube" || activeTab === "navidrome" || activeTab === "local" || activeTab === "podcast"
+  readonly property bool canCreatePlaylist: activeTab === "spotify" || activeTab === "navidrome" || activeTab === "local" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube"
+  readonly property bool canSortPlaylists: !inDrillDown && !searchActive && ((currentRowKind === "playlist" && activeTab !== "queue") || activeTab === "podcast")
+  readonly property bool canHidePlaylists: !inDrillDown && !searchActive && currentRowKind === "playlist" && (activeTab === "spotify" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube")
+  readonly property int currentHiddenPlaylistsCount: canHidePlaylists ? Number((hiddenPlaylistsCountByProvider || {})[activeTab] || 0) : 0
+  readonly property string currentPlaylistSortMode: String((playlistSortModeByProvider || {})[activeTab] || "default")
+  readonly property bool currentPlaylistHasCustom: !!((playlistHasCustomByProvider || {})[activeTab])
   readonly property bool showSearchBar: isSearchTab && !inDrillDown
+  readonly property bool showCreateBar: canCreatePlaylist && creatingPlaylist && !inDrillDown
   readonly property bool searchActive: isSearchTab && searchQuery !== "" && searchProvider === activeTab
-  readonly property bool showPodcastFilter: activeTab === "podcast" && searchActive && !inDrillDown && spotifySignedIn
+  readonly property bool showPodcastFilter: activeTab === "podcast" && searchActive && !inDrillDown
 
   onMprisTitleChanged: {
     if (popup.open && mprisTitle !== "" && mprisTitle !== snapTitle && !ctlProc.running) {
@@ -571,7 +1015,16 @@ KeyboardPanel {
 
   readonly property var currentListModel: {
     if (activeTab === "queue") return queueItems || []
-    if (drillMode === "playlist" || drillMode === "album") return drillTracks || []
+    if (drillMode === "playlist") {
+      var listP = drillTracks || []
+      if (showHiddenTracks) return listP
+      var vis = []
+      for (var j = 0; j < listP.length; j++) {
+        if (listP[j] && !listP[j].hidden) vis.push(listP[j])
+      }
+      return vis
+    }
+    if (drillMode === "album") return drillTracks || []
     if (drillMode === "artist") return drillArtistAlbums || []
     if (searchActive) {
       var list = searchResults || []
@@ -591,7 +1044,15 @@ KeyboardPanel {
       if (navSubTab === "artists") return navArtists || []
       if (navSubTab === "albums") return navAlbums || []
     }
-    return playlistsByProvider[activeTab] || []
+    var rawPlaylists = playlistsByProvider[activeTab] || []
+    if (canHidePlaylists && !showHiddenPlaylists) {
+      var visPl = []
+      for (var k = 0; k < rawPlaylists.length; k++) {
+        if (rawPlaylists[k] && !rawPlaylists[k].hidden) visPl.push(rawPlaylists[k])
+      }
+      return visPl
+    }
+    return rawPlaylists
   }
 
   function tr(key, fallback) {
@@ -617,6 +1078,10 @@ KeyboardPanel {
     drillProvider = ""
     drillId = ""
     drillName = ""
+    drillWritable = false
+    drillCanDelete = false
+    drillHiddenCount = 0
+    showHiddenTracks = false
     drillParentArtistId = ""
     drillParentArtistName = ""
     drillArtistAlbums = []
@@ -680,6 +1145,15 @@ KeyboardPanel {
     }
     if (obj.spotifySignedIn !== undefined) {
       spotifySignedIn = !!obj.spotifySignedIn
+    }
+    if (obj.canWatchVideo !== undefined) {
+      canWatchVideo = !!obj.canWatchVideo
+    }
+    if (obj.videoSource !== undefined) {
+      videoSource = String(obj.videoSource || "")
+    }
+    if (obj.videoSourceIsVideo !== undefined) {
+      videoSourceIsVideo = !!obj.videoSourceIsVideo
     }
     if (owner && typeof owner.syncVisualizerFromPopup === "function") {
       owner.syncVisualizerFromPopup(String(obj.visualizer || ""), obj.visualizers)
@@ -805,12 +1279,217 @@ KeyboardPanel {
     runCtl("action", playNext ? "enqueue-next" : "enqueue-track", args)
   }
 
+  function startCreatePlaylist() {
+    if (!canCreatePlaylist) return
+    if (inDrillDown) clearDrill()
+    creatingPlaylist = true
+    if (newPlaylistInput) {
+      newPlaylistInput.text = ""
+      Qt.callLater(function() { if (popup.open && popup.creatingPlaylist) newPlaylistInput.forceActiveFocus() })
+    }
+  }
+
+  function cancelCreatePlaylist() {
+    creatingPlaylist = false
+    if (newPlaylistInput && newPlaylistInput.text !== "") newPlaylistInput.text = ""
+  }
+
+  function submitCreatePlaylist(rawName) {
+    var pname = String(rawName || "").trim()
+    if (pname === "" || !canCreatePlaylist) return
+    errorText = ""
+    pendingToastTitle = pname
+    creatingPlaylist = false
+    if (newPlaylistInput) newPlaylistInput.text = ""
+    runCtl("playlists", "create:" + activeTab, ["create-playlist", activeTab, pname])
+  }
+
+  function deletePlaylist(provider, playlistId, name) {
+    errorText = ""
+    pendingToastTitle = String(name || "")
+    runCtl("playlists", "delete:" + provider, ["delete-playlist", provider, playlistId])
+  }
+
+  function hidePlaylist(provider, playlistId, name) {
+    var prov = String(provider || activeTab)
+    errorText = ""
+    pendingToastTitle = String(name || "")
+    runCtl("playlists", "hidepl:" + prov, ["hide-playlist", prov, playlistId])
+  }
+
+  function unhidePlaylist(provider, playlistId, name) {
+    var prov = String(provider || activeTab)
+    errorText = ""
+    pendingToastTitle = String(name || "")
+    runCtl("playlists", "unhidepl:" + prov, ["unhide-playlist", prov, playlistId])
+  }
+
+  function unhideAllPlaylists(provider) {
+    var prov = String(provider || activeTab)
+    errorText = ""
+    showHiddenPlaylists = false
+    runCtl("playlists", "unhideallpl:" + prov, ["unhide-all-playlists", prov])
+  }
+
+  function setPlaylistSortMode(provider, mode) {
+    var prov = String(provider || activeTab)
+    var m = String(mode || "default")
+    errorText = ""
+    pendingToastTitle = playlistSortLabel(m)
+    runCtl("playlists", "sort:" + prov, ["set-playlist-sort", prov, m])
+  }
+
+  function resetPlaylistCustomOrder(provider) {
+    var prov = String(provider || activeTab)
+    errorText = ""
+    runCtl("playlists", "sortreset:" + prov, ["reset-playlist-order", prov])
+  }
+
+  function reorderPlaylist(provider, fromIdx, toIdx) {
+    var prov = String(provider || activeTab)
+    var full = (playlistsByProvider[prov] || []).slice()
+    var filteringHidden = (prov === activeTab && canHidePlaylists && !showHiddenPlaylists)
+    var vis = []
+    var hiddenTail = []
+    if (filteringHidden) {
+      for (var j = 0; j < full.length; j++) {
+        if (full[j] && full[j].hidden) hiddenTail.push(full[j])
+        else if (full[j]) vis.push(full[j])
+      }
+    } else {
+      vis = full
+    }
+    if (fromIdx < 0 || fromIdx >= vis.length || toIdx < 0 || toIdx >= vis.length || fromIdx === toIdx) return
+    var moved = vis.splice(fromIdx, 1)[0]
+    vis.splice(toIdx, 0, moved)
+    var merged = filteringHidden ? vis.concat(hiddenTail) : vis
+
+    var nextMap = Object.assign({}, playlistsByProvider)
+    nextMap[prov] = merged
+    playlistsByProvider = nextMap
+
+    var nextModes = Object.assign({}, playlistSortModeByProvider)
+    nextModes[prov] = "custom"
+    playlistSortModeByProvider = nextModes
+
+    var nextHas = Object.assign({}, playlistHasCustomByProvider)
+    nextHas[prov] = true
+    playlistHasCustomByProvider = nextHas
+
+    var ids = []
+    for (var i = 0; i < merged.length; i++) {
+      if (merged[i] && merged[i].id) ids.push(String(merged[i].id))
+    }
+    errorText = ""
+    runCtl("playlists", "sortorder:" + prov, ["set-playlist-order", prov, JSON.stringify(ids)])
+  }
+
+  function addTrackToPlaylist(targetProvider, targetId, targetName, sourceKind, sourceProvider, sourceRef, trackIndex, trackTitle) {
+    errorText = ""
+    pendingToastTitle = String(trackTitle || "")
+    pendingPlaylistName = String(targetName || "")
+    runCtl("playlists", "addtrack:" + targetProvider, [
+      "add-to-playlist", targetProvider, targetId, sourceKind, sourceProvider, sourceRef, String(trackIndex)
+    ])
+  }
+
+  function removeTrackFromPlaylist(provider, playlistId, trackIndex, trackTitle) {
+    errorText = ""
+    pendingToastTitle = String(trackTitle || "")
+    runCtl("playlist-remove-track", playlistId, ["remove-from-playlist", provider, playlistId, String(trackIndex)])
+  }
+
+  function hideTrackInPlaylist(provider, playlistId, trackKey, trackTitle) {
+    errorText = ""
+    pendingToastTitle = String(trackTitle || "")
+    runCtl("playlist-hide-track", playlistId, ["hide-track", provider, playlistId, trackKey])
+  }
+
+  function unhideTrackInPlaylist(provider, playlistId, trackKey, trackTitle) {
+    errorText = ""
+    pendingToastTitle = String(trackTitle || "")
+    runCtl("playlist-unhide-track", playlistId, ["unhide-track", provider, playlistId, trackKey])
+  }
+
+  function unhideAllInPlaylist(provider, playlistId) {
+    errorText = ""
+    showHiddenTracks = false
+    runCtl("playlist-unhide-all", playlistId, ["unhide-all", provider, playlistId])
+  }
+
+  function hasExternalSource(prov) {
+    var p = String(prov || "").toLowerCase()
+    return p === "spotify" || p === "navidrome" || p === "ytmusic" || p === "yt" || p === "youtube"
+  }
+
+  function sourceDisplayName(hint) {
+    var s = String(hint || "").toLowerCase()
+    if (s === "spotify" || s.indexOf("spotify") === 0) return "Spotify"
+    if (s === "navidrome") return "Navidrome"
+    if (s === "ytmusic" || s === "yt music") return "YT Music"
+    if (s === "youtube" || s === "yt" || s === "podcast" || s.indexOf("yt-") === 0 || s.indexOf("http") === 0) return "YouTube"
+    return ""
+  }
+
+  function sourceOpenLabel(hint, isVideo) {
+    var name = sourceDisplayName(hint)
+    if (isVideo) {
+      return name !== "" ? popup.tr("menu.watchOn", "Watch on %1").arg(name) : popup.tr("menu.watchVideo", "Watch video")
+    }
+    return name !== "" ? popup.tr("menu.listenOn", "Listen on %1").arg(name) : popup.tr("menu.openSource", "Open source")
+  }
+
+  function openVideoCurrent() {
+    errorText = ""
+    pendingToastTitle = popup.shownTitle
+    runCtl("action", "open-video", ["open-video", "current"])
+  }
+
+  function openSourceQueue(idx, title) {
+    errorText = ""
+    pendingToastTitle = String(title || "")
+    runCtl("action", "open-video", ["open-video", "queue", String(idx)])
+  }
+
+  function openVideoPlaylist(provider, playlistId, trackIndex, title) {
+    errorText = ""
+    pendingToastTitle = String(title || "")
+    runCtl("action", "open-video", ["open-video", "playlist", provider, playlistId, String(trackIndex)])
+  }
+
+  function openVideoAlbum(provider, albumId, trackIndex, title) {
+    errorText = ""
+    pendingToastTitle = String(title || "")
+    runCtl("action", "open-video", ["open-video", "album", provider, albumId, String(trackIndex)])
+  }
+
+  function openVideoSearch(provider, query, trackIndex, title) {
+    errorText = ""
+    pendingToastTitle = String(title || "")
+    runCtl("action", "open-video", ["open-video", "search", provider, query, String(trackIndex)])
+  }
+
+  function openVideoSaved(podcastId, title) {
+    errorText = ""
+    pendingToastTitle = String(title || "")
+    runCtl("action", "open-video", ["open-video", "saved", podcastId])
+  }
+
+  function openSourceCollection(provider, rowKind, itemId, name) {
+    errorText = ""
+    pendingToastTitle = String(name || "")
+    runCtl("action", "open-video", ["open-video", "collection", provider, rowKind, itemId])
+  }
+
   function selectTab(tab, userInitiated) {
     closeContextMenu()
+    if (typeof listContainer !== "undefined" && listContainer) listContainer.endDrag(false)
     if (userInitiated) tabPickedByUser = true
     activeTab = tab
+    showHiddenPlaylists = false
     clearDrill()
     clearSearch()
+    cancelCreatePlaylist()
     errorText = ""
     if (tab === "queue") {
       if (queueItems.length === 0) runCtl("snapshot", "snap", ["snapshot"])
@@ -823,12 +1502,14 @@ KeyboardPanel {
     }
   }
 
-  function openPlaylistTracks(provider, pid, pname) {
+  function openPlaylistTracks(provider, pid, pname, isWritable, canDelete) {
     clearDrill()
     drillMode = "playlist"
     drillProvider = provider
     drillId = pid
     drillName = pname
+    drillWritable = !!isWritable
+    drillCanDelete = !!canDelete
     errorText = ""
     runCtl("tracks", pid, ["tracks", provider, pid])
   }
@@ -1001,7 +1682,9 @@ KeyboardPanel {
     if (!open) {
       closeContextMenu()
       hideTip(null)
+      if (typeof listContainer !== "undefined" && listContainer) listContainer.endDrag(false)
       searchDebounceTimer.stop()
+      cancelCreatePlaylist()
     }
     if (open) {
       tabPickedByUser = false
@@ -1023,16 +1706,17 @@ KeyboardPanel {
     + (inDrillDown ? 40 : 0)
     + (showNavSubTabs ? 40 : 0)
     + (showSearchBar ? 40 : 0)
+    + (showCreateBar ? 40 : 0)
     + (showPodcastFilter ? 36 : 0)
   )
   readonly property int targetHeight: popup.cappedContentHeight(
-    Math.min(Commons.Style.space((showNavSubTabs || showPodcastFilter) && showSearchBar ? 524 : 496), headerHeight + listDesiredHeight + Commons.Style.space(28))
+    Math.min(Commons.Style.space((showNavSubTabs || showPodcastFilter || showCreateBar) && showSearchBar ? 524 : 496), headerHeight + listDesiredHeight + Commons.Style.space(28))
   )
 
   padding: 0
   contentWidth: targetWidth
   contentHeight: targetHeight
-  focusTarget: showSearchBar ? searchInput : card
+  focusTarget: showCreateBar ? newPlaylistInput : (showSearchBar ? searchInput : card)
   borderSpec: Commons.Border.flat(
     popup.isPlaying
       ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42)
@@ -1051,7 +1735,7 @@ KeyboardPanel {
       interval: 320
       repeat: false
       onTriggered: {
-        if (popup.tipTarget && popup.tipText !== "" && !popup.contextMenuOpen && !tabStrip.dragActive) {
+        if (popup.tipTarget && popup.tipText !== "" && !popup.contextMenuOpen && !tabStrip.dragActive && !listContainer.dragActive) {
           popup.tipVisible = true
         }
       }
@@ -1164,12 +1848,43 @@ KeyboardPanel {
                   popup.showToast(popup.tr("toast.sourcesReset", "Sources reset to defaults"))
                 } else if (tag === "set-sources") {
                   popup.showToast(popup.tr("toast.sourcesReordered", "Source order saved"))
+                } else if (tag === "open-video") {
+                  popup.pendingToastTitle = ""
+                  popup.showToast(popup.tr("toast.openingSource", "Opening source…"))
                 }
               } else if (kind === "playlists") {
                 var nextMap = Object.assign({}, popup.playlistsByProvider)
-                var provKey = (tag === "podcast-add" || tag === "podcast-remove") ? "podcast" : tag
+                var provKey = tag
+                if (tag === "podcast-add" || tag === "podcast-remove") provKey = "podcast"
+                else if (tag.indexOf("create:") === 0) provKey = tag.slice(7)
+                else if (tag.indexOf("delete:") === 0) provKey = tag.slice(7)
+                else if (tag.indexOf("addtrack:") === 0) provKey = tag.slice(9)
+                else if (tag.indexOf("sort:") === 0) provKey = tag.slice(5)
+                else if (tag.indexOf("sortorder:") === 0) provKey = tag.slice(10)
+                else if (tag.indexOf("sortreset:") === 0) provKey = tag.slice(10)
+                else if (tag.indexOf("hidepl:") === 0) provKey = tag.slice(7)
+                else if (tag.indexOf("unhidepl:") === 0) provKey = tag.slice(9)
+                else if (tag.indexOf("unhideallpl:") === 0) provKey = tag.slice(12)
                 nextMap[provKey] = Array.isArray(obj.playlists) ? obj.playlists : []
                 popup.playlistsByProvider = nextMap
+                if (obj.sortMode !== undefined) {
+                  var nextModes = Object.assign({}, popup.playlistSortModeByProvider)
+                  nextModes[provKey] = String(obj.sortMode || "default")
+                  popup.playlistSortModeByProvider = nextModes
+                }
+                if (obj.hasCustomOrder !== undefined) {
+                  var nextHas = Object.assign({}, popup.playlistHasCustomByProvider)
+                  nextHas[provKey] = !!obj.hasCustomOrder
+                  popup.playlistHasCustomByProvider = nextHas
+                }
+                if (obj.hiddenCount !== undefined) {
+                  var nextHiddenCnt = Object.assign({}, popup.hiddenPlaylistsCountByProvider)
+                  nextHiddenCnt[provKey] = Number(obj.hiddenCount || 0)
+                  popup.hiddenPlaylistsCountByProvider = nextHiddenCnt
+                  if (provKey === popup.activeTab && Number(obj.hiddenCount || 0) === 0) {
+                    popup.showHiddenPlaylists = false
+                  }
+                }
                 if (tag === "podcast-add") {
                   var addedPod = String(obj.addedTitle || popup.pendingToastTitle || "")
                   popup.pendingToastTitle = ""
@@ -1186,7 +1901,75 @@ KeyboardPanel {
                       ? popup.tr("toast.podcastRemovedNamed", "Removed \"%1\"").arg(removedPod)
                       : popup.tr("toast.podcastRemoved", "Removed from Podcasts")
                   )
+                } else if (tag.indexOf("create:") === 0) {
+                  var createdName = String(obj.createdName || popup.pendingToastTitle || "")
+                  popup.pendingToastTitle = ""
+                  popup.showToast(
+                    createdName !== ""
+                      ? popup.tr("toast.playlistCreatedNamed", "Created \"%1\"").arg(createdName)
+                      : popup.tr("toast.playlistCreated", "Playlist created")
+                  )
+                } else if (tag.indexOf("delete:") === 0) {
+                  var delName = String(obj.deletedName || popup.pendingToastTitle || "")
+                  popup.pendingToastTitle = ""
+                  popup.showToast(
+                    delName !== ""
+                      ? popup.tr("toast.playlistDeletedNamed", "Deleted \"%1\"").arg(delName)
+                      : popup.tr("toast.playlistDeleted", "Playlist deleted")
+                  )
+                } else if (tag.indexOf("addtrack:") === 0) {
+                  var trName = String(obj.addedTitle || popup.pendingToastTitle || "")
+                  var plName = String(obj.playlistName || popup.pendingPlaylistName || "")
+                  popup.pendingToastTitle = ""
+                  popup.pendingPlaylistName = ""
+                  popup.showToast(
+                    (trName !== "" && plName !== "")
+                      ? popup.tr("toast.addedToPlaylistNamed", "Added \"%1\" to \"%2\"").arg(trName).arg(plName)
+                      : popup.tr("toast.addedToPlaylist", "Added to playlist")
+                  )
+                } else if (tag.indexOf("sort:") === 0) {
+                  var sortLabel = popup.pendingToastTitle || popup.playlistSortLabel(obj.sortMode)
+                  popup.pendingToastTitle = ""
+                  popup.showToast(popup.tr("toast.playlistsSorted", "Sorted: %1").arg(sortLabel))
+                } else if (tag.indexOf("sortorder:") === 0) {
+                  popup.showToast(provKey === "podcast" ? popup.tr("toast.podcastOrderSaved", "Podcast order saved") : popup.tr("toast.playlistOrderSaved", "Playlist order saved"))
+                } else if (tag.indexOf("sortreset:") === 0) {
+                  popup.showToast(provKey === "podcast" ? popup.tr("toast.podcastOrderReset", "Podcast order reset") : popup.tr("toast.playlistOrderReset", "Playlist order reset"))
+                } else if (tag.indexOf("hidepl:") === 0) {
+                  var hPlName = popup.pendingToastTitle
+                  popup.pendingToastTitle = ""
+                  popup.showToast(
+                    hPlName !== ""
+                      ? popup.tr("toast.playlistHiddenNamed", "Hidden \"%1\"").arg(hPlName)
+                      : popup.tr("toast.playlistHidden", "Playlist hidden")
+                  )
+                } else if (tag.indexOf("unhidepl:") === 0) {
+                  var uPlName = popup.pendingToastTitle
+                  popup.pendingToastTitle = ""
+                  popup.showToast(
+                    uPlName !== ""
+                      ? popup.tr("toast.playlistUnhiddenNamed", "Restored \"%1\"").arg(uPlName)
+                      : popup.tr("toast.playlistUnhidden", "Playlist restored")
+                  )
+                } else if (tag.indexOf("unhideallpl:") === 0) {
+                  popup.showToast(popup.tr("toast.allPlaylistsUnhidden", "Restored all hidden playlists"))
                 }
+              } else if (kind === "playlist-remove-track") {
+                if (tag === popup.drillId) {
+                  popup.drillTracks = Array.isArray(obj.tracks) ? obj.tracks : []
+                }
+                if (Array.isArray(obj.playlists) && obj.provider) {
+                  var updMap = Object.assign({}, popup.playlistsByProvider)
+                  updMap[String(obj.provider)] = obj.playlists
+                  popup.playlistsByProvider = updMap
+                }
+                var rmTrack = popup.pendingToastTitle
+                popup.pendingToastTitle = ""
+                popup.showToast(
+                  rmTrack !== ""
+                    ? popup.tr("toast.removedFromPlaylistNamed", "Removed \"%1\"").arg(rmTrack)
+                    : popup.tr("toast.removedFromPlaylist", "Removed from playlist")
+                )
               } else if (kind === "artists") {
                 popup.navArtists = Array.isArray(obj.artists) ? obj.artists : []
               } else if (kind === "albums") {
@@ -1195,9 +1978,34 @@ KeyboardPanel {
                 if (tag === popup.drillId && popup.drillMode === "artist") {
                   popup.drillArtistAlbums = Array.isArray(obj.albums) ? obj.albums : []
                 }
+              } else if (kind === "playlist-hide-track" || kind === "playlist-unhide-track" || kind === "playlist-unhide-all") {
+                if (tag === popup.drillId) {
+                  popup.drillTracks = Array.isArray(obj.tracks) ? obj.tracks : []
+                  popup.drillHiddenCount = Number(obj.hiddenCount || 0)
+                  if (popup.drillHiddenCount === 0) popup.showHiddenTracks = false
+                }
+                var hTitle = popup.pendingToastTitle
+                popup.pendingToastTitle = ""
+                if (kind === "playlist-hide-track") {
+                  popup.showToast(
+                    hTitle !== ""
+                      ? popup.tr("toast.trackHiddenNamed", "Hidden \"%1\"").arg(hTitle)
+                      : popup.tr("toast.trackHidden", "Track hidden")
+                  )
+                } else if (kind === "playlist-unhide-track") {
+                  popup.showToast(
+                    hTitle !== ""
+                      ? popup.tr("toast.trackUnhiddenNamed", "Restored \"%1\"").arg(hTitle)
+                      : popup.tr("toast.trackUnhidden", "Track restored")
+                  )
+                } else {
+                  popup.showToast(popup.tr("toast.allUnhidden", "Restored all hidden tracks"))
+                }
               } else if (kind === "tracks" || kind === "album-tracks") {
                 if (tag === popup.drillId) {
                   popup.drillTracks = Array.isArray(obj.tracks) ? obj.tracks : []
+                  popup.drillHiddenCount = Number(obj.hiddenCount || 0)
+                  if (popup.drillHiddenCount === 0) popup.showHiddenTracks = false
                 }
               } else if (kind === "search") {
                 popup.searching = false
@@ -1229,6 +2037,7 @@ KeyboardPanel {
     Keys.onEscapePressed: function(event) {
       event.accepted = true
       if (popup.contextMenuOpen) popup.closeContextMenu()
+      else if (popup.creatingPlaylist) popup.cancelCreatePlaylist()
       else if (popup.inDrillDown) popup.stepBack()
       else if (popup.searchActive || searchInput.text !== "") popup.clearSearch()
       else popup.close()
@@ -1242,12 +2051,29 @@ KeyboardPanel {
 
       // 1. Now-Playing Header
       Rectangle {
+        id: nowPlayingHeader
         width: parent.width
         height: Commons.Style.space(64)
         radius: Commons.Style.cornerRadius
         color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
         border.width: 1
         border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
+
+        MouseArea {
+          anchors.fill: parent
+          acceptedButtons: Qt.RightButton
+          onClicked: function(mouse) {
+            if (!popup.canWatchVideo) return
+            popup.openContextMenu(nowPlayingHeader, mouse.x, mouse.y, [{
+              kind: "action",
+              icon: popup.videoSourceIsVideo ? "\u{F0567}" : "\u{F03CC}",
+              label: popup.sourceOpenLabel(popup.videoSource, popup.videoSourceIsVideo),
+              danger: false,
+              action: "open-video-current",
+              payload: ({})
+            }])
+          }
+        }
 
         Row {
           anchors.fill: parent
@@ -2131,6 +2957,7 @@ KeyboardPanel {
               Commons.Style.space(40),
               parent.width - backBtn.width
                 - (drillArt.visible ? drillArt.width + Commons.Style.space(8) : 0)
+                - (hiddenToggleBtn.visible ? hiddenToggleBtn.width + Commons.Style.space(8) : 0)
                 - (playAllBtn.visible ? playAllBtn.width + Commons.Style.space(16) : Commons.Style.space(8))
             )
             anchors.verticalCenter: parent.verticalCenter
@@ -2141,6 +2968,87 @@ KeyboardPanel {
             font.family: Commons.Style.font.family
             font.pixelSize: Commons.Style.font.body
             font.bold: true
+          }
+
+          Rectangle {
+            id: hiddenToggleBtn
+            visible: popup.drillMode === "playlist" && popup.drillHiddenCount > 0
+            width: visible ? hiddenToggleRow.implicitWidth + Commons.Style.space(14) : 0
+            height: Commons.Style.space(26)
+            radius: Commons.Style.cornerRadius
+            anchors.verticalCenter: parent.verticalCenter
+            color: popup.showHiddenTracks
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+              : (hiddenToggleArea.containsMouse
+                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08))
+            border.width: popup.showHiddenTracks ? 1 : 0
+            border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+
+            Row {
+              id: hiddenToggleRow
+              anchors.centerIn: parent
+              spacing: Commons.Style.space(4)
+              Text {
+                textFormat: Text.PlainText
+                text: popup.showHiddenTracks ? "\u{F0208}" : "\u{F0209}"
+                color: popup.showHiddenTracks ? Commons.Color.accent : Commons.Color.popups.text
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
+                anchors.verticalCenter: parent.verticalCenter
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: Commons.I18n.formatNumber(popup.drillHiddenCount)
+                color: popup.showHiddenTracks ? Commons.Color.accent : Commons.Color.popups.text
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: popup.showHiddenTracks
+                anchors.verticalCenter: parent.verticalCenter
+              }
+            }
+
+            MouseArea {
+              id: hiddenToggleArea
+              anchors.fill: parent
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: popup.showTip(
+                hiddenToggleBtn,
+                popup.showHiddenTracks
+                  ? popup.tr("tooltip.hideHidden", "Hide hidden tracks · Right-click to restore all")
+                  : popup.tr("tooltip.showHidden", "Show %1 hidden · Right-click to restore all").arg(Commons.I18n.formatNumber(popup.drillHiddenCount))
+              )
+              onExited: popup.hideTip(hiddenToggleBtn)
+              onClicked: function(mouse) {
+                popup.hideTip(hiddenToggleBtn)
+                if (mouse.button === Qt.RightButton) {
+                  popup.openContextMenu(hiddenToggleBtn, mouse.x, mouse.y, [
+                    {
+                      kind: "action",
+                      icon: popup.showHiddenTracks ? "\u{F0209}" : "\u{F0208}",
+                      label: popup.showHiddenTracks
+                        ? popup.tr("menu.hideHiddenTracks", "Hide hidden tracks")
+                        : popup.tr("menu.showHiddenTracks", "Show hidden tracks"),
+                      danger: false,
+                      action: "toggle-show-hidden",
+                      payload: ({})
+                    },
+                    {
+                      kind: "action",
+                      icon: "\u{F0208}",
+                      label: popup.tr("menu.unhideAll", "Unhide all (%1)").arg(Commons.I18n.formatNumber(popup.drillHiddenCount)),
+                      danger: false,
+                      action: "unhide-all",
+                      payload: { provider: popup.drillProvider, id: popup.drillId }
+                    }
+                  ])
+                } else {
+                  popup.showHiddenTracks = !popup.showHiddenTracks
+                }
+              }
+            }
           }
 
           Rectangle {
@@ -2188,25 +3096,386 @@ KeyboardPanel {
         }
       }
 
-      // 3c. Search Bar (Spotify & YouTube tabs)
-      Rectangle {
-        id: searchBar
+      // 3c. Search Bar (+ Sort & New Playlist buttons)
+      Item {
+        id: searchBarRow
         visible: popup.showSearchBar
         width: parent.width
         height: visible ? Commons.Style.space(30) : 0
+
+        Rectangle {
+          id: searchBar
+          anchors.left: parent.left
+          anchors.right: hiddenPlaylistsToggleBtn.visible
+            ? hiddenPlaylistsToggleBtn.left
+            : (sortPlaylistsBtn.visible
+                ? sortPlaylistsBtn.left
+                : (newPlaylistBtn.visible ? newPlaylistBtn.left : parent.right))
+          anchors.rightMargin: (hiddenPlaylistsToggleBtn.visible || sortPlaylistsBtn.visible || newPlaylistBtn.visible) ? Commons.Style.space(6) : 0
+          anchors.top: parent.top
+          anchors.bottom: parent.bottom
+          radius: Commons.Style.cornerRadius
+          color: searchInput.activeFocus
+            ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+          border.width: 1
+          border.color: searchInput.activeFocus
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.62)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.IBeamCursor
+            onClicked: searchInput.forceActiveFocus()
+          }
+
+          Row {
+            anchors.fill: parent
+            anchors.leftMargin: Commons.Style.space(10)
+            anchors.rightMargin: Commons.Style.space(6)
+            spacing: Commons.Style.space(8)
+
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: "\u{F0349}"
+              color: (searchInput.activeFocus || popup.searchActive || popup.searching)
+                ? Commons.Color.accent
+                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.55)
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.bodySmall
+            }
+
+            Item {
+              width: Math.max(
+                Commons.Style.space(60),
+                parent.width - Commons.Style.space(22)
+                  - (clearSearchBtn.visible ? clearSearchBtn.width + Commons.Style.space(6) : 0)
+                  - (goSearchBtn.visible ? goSearchBtn.width + Commons.Style.space(6) : 0)
+              )
+              height: parent.height
+              clip: true
+
+              Text {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                visible: searchInput.text === ""
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+                text: popup.activeTab === "podcast"
+                  ? (popup.spotifySignedIn
+                      ? popup.tr("search.placeholderPodcastAll", "Search Podcasts (Spotify, YouTube, RSS)…")
+                      : popup.tr("search.placeholderPodcastYt", "Search Podcasts (YouTube & RSS)…"))
+                  : popup.tr("search.placeholder", "Search %1…").arg(popup.providerLabel(popup.activeTab, popup.activeTab))
+                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.bodySmall
+              }
+
+              TextInput {
+                id: searchInput
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                color: Commons.Color.popups.text
+                selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
+                selectedTextColor: Commons.Color.popups.text
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.bodySmall
+                selectByMouse: true
+                maximumLength: 120
+                onTextEdited: {
+                  var q = String(text || "").trim()
+                  if (q === "") {
+                    popup.clearSearch()
+                  } else if (q.length >= 2) {
+                    searchDebounceTimer.restart()
+                  } else {
+                    searchDebounceTimer.stop()
+                  }
+                }
+                onAccepted: popup.submitSearch(text)
+                Keys.onEscapePressed: function(event) {
+                  event.accepted = true
+                  if (popup.contextMenuOpen) popup.closeContextMenu()
+                  else if (popup.creatingPlaylist) popup.cancelCreatePlaylist()
+                  else if (text !== "" || popup.searchActive) popup.clearSearch()
+                  else popup.close()
+                }
+              }
+            }
+
+            Rectangle {
+              id: clearSearchBtn
+              visible: searchInput.text !== "" || popup.searchActive
+              width: visible ? Commons.Style.space(20) : 0
+              height: Commons.Style.space(20)
+              radius: width / 2
+              anchors.verticalCenter: parent.verticalCenter
+              color: clearSearchArea.containsMouse
+                ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                : "transparent"
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "\u{F0156}"
+                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
+              }
+
+              MouseArea {
+                id: clearSearchArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: popup.showTip(clearSearchBtn, popup.tr("tooltip.clearSearch", "Clear search"))
+                onExited: popup.hideTip(clearSearchBtn)
+                onClicked: {
+                  popup.hideTip(clearSearchBtn)
+                  popup.clearSearch()
+                  searchInput.forceActiveFocus()
+                }
+              }
+            }
+
+            Rectangle {
+              id: goSearchBtn
+              visible: searchInput.text.trim() !== ""
+              width: visible ? Commons.Style.space(22) : 0
+              height: Commons.Style.space(22)
+              radius: Math.max(4, Commons.Style.cornerRadius - 2)
+              anchors.verticalCenter: parent.verticalCenter
+              color: goSearchArea.containsMouse
+                ? Qt.lighter(Commons.Color.accent, 1.1)
+                : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+
+              Text {
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: "\u{F0349}"
+                color: goSearchArea.containsMouse ? Commons.Color.background : Commons.Color.accent
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
+              }
+
+              MouseArea {
+                id: goSearchArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onEntered: popup.showTip(goSearchBtn, popup.tr("tooltip.search", "Search"))
+                onExited: popup.hideTip(goSearchBtn)
+                onClicked: {
+                  popup.hideTip(goSearchBtn)
+                  popup.submitSearch(searchInput.text)
+                }
+              }
+            }
+          }
+        }
+
+        Rectangle {
+          id: hiddenPlaylistsToggleBtn
+          visible: popup.canHidePlaylists && popup.currentHiddenPlaylistsCount > 0
+          anchors.right: sortPlaylistsBtn.visible
+            ? sortPlaylistsBtn.left
+            : (newPlaylistBtn.visible ? newPlaylistBtn.left : parent.right)
+          anchors.rightMargin: (sortPlaylistsBtn.visible || newPlaylistBtn.visible) ? Commons.Style.space(6) : 0
+          anchors.top: parent.top
+          anchors.bottom: parent.bottom
+          width: visible ? hiddenPlToggleRow.implicitWidth + Commons.Style.space(14) : 0
+          radius: Commons.Style.cornerRadius
+          color: popup.showHiddenPlaylists
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+            : (hiddenPlToggleArea.containsMouse
+                ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
+          border.width: 1
+          border.color: (popup.showHiddenPlaylists || hiddenPlToggleArea.containsMouse)
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+
+          Row {
+            id: hiddenPlToggleRow
+            anchors.centerIn: parent
+            spacing: Commons.Style.space(4)
+            Text {
+              textFormat: Text.PlainText
+              text: popup.showHiddenPlaylists ? "\u{F0208}" : "\u{F0209}"
+              color: popup.showHiddenPlaylists ? Commons.Color.accent : Commons.Color.popups.text
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.caption
+              anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+              textFormat: Text.PlainText
+              text: Commons.I18n.formatNumber(popup.currentHiddenPlaylistsCount)
+              color: popup.showHiddenPlaylists ? Commons.Color.accent : Commons.Color.popups.text
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: popup.showHiddenPlaylists
+              anchors.verticalCenter: parent.verticalCenter
+            }
+          }
+
+          MouseArea {
+            id: hiddenPlToggleArea
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: popup.showTip(
+              hiddenPlaylistsToggleBtn,
+              popup.showHiddenPlaylists
+                ? popup.tr("tooltip.hideHiddenPlaylists", "Hide hidden playlists · Right-click to restore all")
+                : popup.tr("tooltip.showHiddenPlaylists", "Show %1 hidden playlists · Right-click to restore all").arg(Commons.I18n.formatNumber(popup.currentHiddenPlaylistsCount))
+            )
+            onExited: popup.hideTip(hiddenPlaylistsToggleBtn)
+            onClicked: function(mouse) {
+              popup.hideTip(hiddenPlaylistsToggleBtn)
+              if (mouse.button === Qt.RightButton) {
+                popup.openContextMenu(hiddenPlaylistsToggleBtn, mouse.x, mouse.y, [
+                  {
+                    kind: "action",
+                    icon: popup.showHiddenPlaylists ? "\u{F0209}" : "\u{F0208}",
+                    label: popup.showHiddenPlaylists
+                      ? popup.tr("menu.hideHiddenPlaylists", "Hide hidden playlists")
+                      : popup.tr("menu.showHiddenPlaylists", "Show hidden playlists"),
+                    danger: false,
+                    action: "toggle-show-hidden-playlists",
+                    payload: ({})
+                  },
+                  {
+                    kind: "action",
+                    icon: "\u{F0208}",
+                    label: popup.tr("menu.unhideAll", "Unhide all (%1)").arg(Commons.I18n.formatNumber(popup.currentHiddenPlaylistsCount)),
+                    danger: false,
+                    action: "unhide-all-playlists",
+                    payload: { provider: popup.activeTab }
+                  }
+                ])
+              } else {
+                popup.showHiddenPlaylists = !popup.showHiddenPlaylists
+              }
+            }
+          }
+        }
+
+        Rectangle {
+          id: sortPlaylistsBtn
+          visible: popup.canSortPlaylists
+          readonly property bool sortActive: popup.currentPlaylistSortMode !== "default"
+          anchors.right: newPlaylistBtn.visible ? newPlaylistBtn.left : parent.right
+          anchors.rightMargin: newPlaylistBtn.visible ? Commons.Style.space(6) : 0
+          anchors.top: parent.top
+          anchors.bottom: parent.bottom
+          width: visible ? Commons.Style.space(30) : 0
+          radius: Commons.Style.cornerRadius
+          color: sortActive
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+            : (sortPlArea.containsMouse
+                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
+                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
+          border.width: 1
+          border.color: (sortActive || sortPlArea.containsMouse)
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+
+          Text {
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: popup.playlistSortIcon(popup.currentPlaylistSortMode)
+            color: (sortPlaylistsBtn.sortActive || sortPlArea.containsMouse)
+              ? Commons.Color.accent
+              : Commons.Color.popups.text
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.bodySmall
+          }
+
+          MouseArea {
+            id: sortPlArea
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: popup.showTip(
+              sortPlaylistsBtn,
+              (popup.activeTab === "podcast"
+                ? popup.tr("tooltip.sortPodcasts", "Sort podcasts: %1 · Drag left icon to reorder")
+                : popup.tr("tooltip.sortPlaylists", "Sort playlists: %1 · Drag left icon to reorder"))
+                .arg(popup.playlistSortLabel(popup.currentPlaylistSortMode))
+            )
+            onExited: popup.hideTip(sortPlaylistsBtn)
+            onClicked: {
+              popup.hideTip(sortPlaylistsBtn)
+              popup.openPlaylistSortMenu(sortPlaylistsBtn, 0, sortPlaylistsBtn.height + Commons.Style.space(4), popup.activeTab)
+            }
+          }
+        }
+
+        Rectangle {
+          id: newPlaylistBtn
+          visible: popup.canCreatePlaylist
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.bottom: parent.bottom
+          width: visible ? Commons.Style.space(30) : 0
+          radius: Commons.Style.cornerRadius
+          color: popup.creatingPlaylist
+            ? Commons.Color.accent
+            : (newPlArea.containsMouse
+                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
+          border.width: 1
+          border.color: (popup.creatingPlaylist || newPlArea.containsMouse)
+            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.60)
+            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+
+          Text {
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: popup.creatingPlaylist ? "\u{F0156}" : "\u{F0415}"
+            color: popup.creatingPlaylist
+              ? Commons.Color.background
+              : (newPlArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text)
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.bodySmall
+          }
+
+          MouseArea {
+            id: newPlArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onEntered: popup.showTip(newPlaylistBtn, popup.creatingPlaylist ? popup.tr("tooltip.cancel", "Cancel") : popup.tr("tooltip.newPlaylist", "New playlist"))
+            onExited: popup.hideTip(newPlaylistBtn)
+            onClicked: {
+              popup.hideTip(newPlaylistBtn)
+              if (popup.creatingPlaylist) popup.cancelCreatePlaylist()
+              else popup.startCreatePlaylist()
+            }
+          }
+        }
+      }
+
+      // 3c-2. Inline Create Playlist Bar (Spotify & YouTube tabs)
+      Rectangle {
+        id: createPlaylistBar
+        visible: popup.showCreateBar
+        width: parent.width
+        height: visible ? Commons.Style.space(30) : 0
         radius: Commons.Style.cornerRadius
-        color: searchInput.activeFocus
-          ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
-          : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+        color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.08)
         border.width: 1
-        border.color: searchInput.activeFocus
-          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.62)
-          : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.52)
 
         MouseArea {
           anchors.fill: parent
           cursorShape: Qt.IBeamCursor
-          onClicked: searchInput.forceActiveFocus()
+          onClicked: newPlaylistInput.forceActiveFocus()
         }
 
         Row {
@@ -2218,21 +3487,14 @@ KeyboardPanel {
           Text {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: "\u{F0349}"
-            color: (searchInput.activeFocus || popup.searchActive || popup.searching)
-              ? Commons.Color.accent
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.55)
+            text: "\u{F0CB8}"
+            color: Commons.Color.accent
             font.family: Commons.Style.font.family
             font.pixelSize: Commons.Style.font.bodySmall
           }
 
           Item {
-            width: Math.max(
-              Commons.Style.space(60),
-              parent.width - Commons.Style.space(22)
-                - (clearSearchBtn.visible ? clearSearchBtn.width + Commons.Style.space(6) : 0)
-                - (goSearchBtn.visible ? goSearchBtn.width + Commons.Style.space(6) : 0)
-            )
+            width: Math.max(Commons.Style.space(60), parent.width - Commons.Style.space(22) - createPlSubmitBtn.width - Commons.Style.space(8))
             height: parent.height
             clip: true
 
@@ -2240,19 +3502,17 @@ KeyboardPanel {
               anchors.verticalCenter: parent.verticalCenter
               anchors.left: parent.left
               anchors.right: parent.right
-              visible: searchInput.text === ""
+              visible: newPlaylistInput.text === ""
               elide: Text.ElideRight
               textFormat: Text.PlainText
-              text: (popup.activeTab === "podcast" && popup.spotifySignedIn)
-                ? popup.tr("search.placeholderPodcastSpotify", "Search Podcasts & Spotify…")
-                : popup.tr("search.placeholder", "Search %1…").arg(popup.providerLabel(popup.activeTab, popup.activeTab))
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
+              text: popup.tr("playlist.createPlaceholder", "New %1 playlist name…").arg(popup.providerLabel(popup.activeTab, popup.activeTab))
+              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.48)
               font.family: Commons.Style.font.family
               font.pixelSize: Commons.Style.font.bodySmall
             }
 
             TextInput {
-              id: searchInput
+              id: newPlaylistInput
               anchors.verticalCenter: parent.verticalCenter
               anchors.left: parent.left
               anchors.right: parent.right
@@ -2262,93 +3522,45 @@ KeyboardPanel {
               font.family: Commons.Style.font.family
               font.pixelSize: Commons.Style.font.bodySmall
               selectByMouse: true
-              maximumLength: 120
-              onTextEdited: {
-                var q = String(text || "").trim()
-                if (q === "") {
-                  popup.clearSearch()
-                } else if (q.length >= 2) {
-                  searchDebounceTimer.restart()
-                } else {
-                  searchDebounceTimer.stop()
-                }
-              }
-              onAccepted: popup.submitSearch(text)
+              maximumLength: 80
+              onAccepted: popup.submitCreatePlaylist(text)
               Keys.onEscapePressed: function(event) {
                 event.accepted = true
-                if (popup.contextMenuOpen) popup.closeContextMenu()
-                else if (text !== "" || popup.searchActive) popup.clearSearch()
-                else popup.close()
+                popup.cancelCreatePlaylist()
               }
             }
           }
 
           Rectangle {
-            id: clearSearchBtn
-            visible: searchInput.text !== "" || popup.searchActive
-            width: visible ? Commons.Style.space(20) : 0
-            height: Commons.Style.space(20)
-            radius: width / 2
-            anchors.verticalCenter: parent.verticalCenter
-            color: clearSearchArea.containsMouse
-              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
-              : "transparent"
-
-            Text {
-              anchors.centerIn: parent
-              textFormat: Text.PlainText
-              text: "\u{F0156}"
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
-              font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.caption
-            }
-
-            MouseArea {
-              id: clearSearchArea
-              anchors.fill: parent
-              hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onEntered: popup.showTip(clearSearchBtn, popup.tr("tooltip.clearSearch", "Clear search"))
-              onExited: popup.hideTip(clearSearchBtn)
-              onClicked: {
-                popup.hideTip(clearSearchBtn)
-                popup.clearSearch()
-                searchInput.forceActiveFocus()
-              }
-            }
-          }
-
-          Rectangle {
-            id: goSearchBtn
-            visible: searchInput.text.trim() !== ""
-            width: visible ? Commons.Style.space(22) : 0
+            id: createPlSubmitBtn
+            readonly property bool canSubmit: newPlaylistInput.text.trim() !== ""
+            width: createPlSubmitLabel.implicitWidth + Commons.Style.space(14)
             height: Commons.Style.space(22)
             radius: Math.max(4, Commons.Style.cornerRadius - 2)
             anchors.verticalCenter: parent.verticalCenter
-            color: goSearchArea.containsMouse
-              ? Qt.lighter(Commons.Color.accent, 1.1)
-              : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+            color: canSubmit
+              ? (createPlSubmitArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent)
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
 
             Text {
+              id: createPlSubmitLabel
               anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: "\u{F0349}"
-              color: goSearchArea.containsMouse ? Commons.Color.background : Commons.Color.accent
+              text: popup.tr("action.create", "Create")
+              color: createPlSubmitBtn.canSubmit
+                ? Commons.Color.background
+                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
               font.family: Commons.Style.font.family
               font.pixelSize: Commons.Style.font.caption
+              font.bold: true
             }
 
             MouseArea {
-              id: goSearchArea
+              id: createPlSubmitArea
               anchors.fill: parent
               hoverEnabled: true
-              cursorShape: Qt.PointingHandCursor
-              onEntered: popup.showTip(goSearchBtn, popup.tr("tooltip.search", "Search"))
-              onExited: popup.hideTip(goSearchBtn)
-              onClicked: {
-                popup.hideTip(goSearchBtn)
-                popup.submitSearch(searchInput.text)
-              }
+              cursorShape: createPlSubmitBtn.canSubmit ? Qt.PointingHandCursor : Qt.ArrowCursor
+              onClicked: if (createPlSubmitBtn.canSubmit) popup.submitCreatePlaylist(newPlaylistInput.text)
             }
           }
         }
@@ -2366,11 +3578,18 @@ KeyboardPanel {
           spacing: Commons.Style.space(6)
 
           Repeater {
-            model: [
-              { id: "all", label: popup.tr("filter.all", "All") },
-              { id: "podcast", label: popup.tr("filter.shows", "Shows") },
-              { id: "spotify", label: popup.tr("tab.spotify", "Spotify") }
-            ]
+            model: popup.spotifySignedIn
+              ? [
+                  { id: "all", label: popup.tr("filter.all", "All") },
+                  { id: "spotify", label: popup.tr("tab.spotify", "Spotify") },
+                  { id: "youtube", label: popup.tr("filter.youtube", "YouTube") },
+                  { id: "podcast", label: popup.tr("filter.rss", "RSS") }
+                ]
+              : [
+                  { id: "all", label: popup.tr("filter.all", "All") },
+                  { id: "youtube", label: popup.tr("filter.youtube", "YouTube") },
+                  { id: "podcast", label: popup.tr("filter.rss", "RSS") }
+                ]
 
             delegate: Rectangle {
               required property var modelData
@@ -2411,8 +3630,68 @@ KeyboardPanel {
 
       // 4. Scrollable Song / Playlist / Artist / Album List
       Item {
+        id: listContainer
         width: parent.width
         height: popup.listDesiredHeight
+        clip: true
+
+        property bool dragActive: false
+        property int dragSourceIdx: -1
+        property int dragTargetIdx: -1
+        property real dragPointerY: 0
+        property real dragOffsetY: Commons.Style.space(21)
+        property string dragTitle: ""
+        property string dragMeta: ""
+        property string dragArtUrl: ""
+        readonly property real rowPitch: Commons.Style.space(46)
+
+        function updateDragTarget(pointerY) {
+          var clampedY = Math.max(0, Math.min(height, pointerY))
+          dragPointerY = clampedY
+          var count = listView.count
+          if (count <= 0) return
+          var ghostCenterContentY = listView.contentY + (clampedY - dragOffsetY) + Commons.Style.space(21)
+          var idx = Math.floor(ghostCenterContentY / rowPitch)
+          dragTargetIdx = Math.max(0, Math.min(count - 1, idx))
+        }
+
+        function endDrag(commit) {
+          dragAutoScrollTimer.stop()
+          var wasActive = dragActive
+          var from = dragSourceIdx
+          var to = dragTargetIdx
+          dragActive = false
+          dragSourceIdx = -1
+          dragTargetIdx = -1
+          if (wasActive && commit && from >= 0 && to >= 0 && from !== to) {
+            popup.reorderPlaylist(popup.activeTab, from, to)
+          }
+        }
+
+        Timer {
+          id: dragAutoScrollTimer
+          interval: 16
+          repeat: true
+          running: listContainer.dragActive
+          onTriggered: {
+            if (!listContainer.dragActive) return
+            var maxY = Math.max(0, listView.contentHeight - listView.height)
+            if (maxY <= 0) return
+            var edge = Commons.Style.space(36)
+            var step = 0
+            if (listContainer.dragPointerY < edge && listView.contentY > 0) {
+              var ratioUp = (edge - listContainer.dragPointerY) / edge
+              step = -(Commons.Style.space(4) + ratioUp * Commons.Style.space(10))
+            } else if (listContainer.dragPointerY > listContainer.height - edge && listView.contentY < maxY) {
+              var ratioDn = (listContainer.dragPointerY - (listContainer.height - edge)) / edge
+              step = Commons.Style.space(4) + ratioDn * Commons.Style.space(10)
+            }
+            if (step !== 0) {
+              listView.contentY = Math.max(0, Math.min(maxY, listView.contentY + step))
+              listContainer.updateDragTarget(listContainer.dragPointerY)
+            }
+          }
+        }
 
         Text {
           anchors.centerIn: parent
@@ -2444,6 +3723,8 @@ KeyboardPanel {
           clip: true
           spacing: Commons.Style.space(4)
           boundsBehavior: Flickable.StopAtBounds
+          interactive: !listContainer.dragActive
+          cacheBuffer: listContainer.dragActive ? Math.max(contentHeight, 4000) : 320
           model: popup.currentListModel
 
           delegate: Rectangle {
@@ -2455,6 +3736,19 @@ KeyboardPanel {
               ? String(modelData.kind)
               : popup.currentRowKind
             readonly property bool isTrackRow: rowKind === "track"
+            readonly property bool isHiddenTrack: isTrackRow && !!modelData.hidden
+            readonly property bool isHiddenPlaylist: rowKind === "playlist" && popup.canHidePlaylists && !!modelData.hidden
+            readonly property bool rowDraggable: popup.canSortPlaylists && (rowKind === "playlist" || popup.activeTab === "podcast")
+            readonly property bool isBeingDragged: listContainer.dragActive && listContainer.dragSourceIdx === index
+            readonly property real dragShiftY: {
+              if (!listContainer.dragActive || isBeingDragged) return 0
+              if (listContainer.dragSourceIdx < listContainer.dragTargetIdx) {
+                if (index > listContainer.dragSourceIdx && index <= listContainer.dragTargetIdx) return -listContainer.rowPitch
+              } else if (listContainer.dragSourceIdx > listContainer.dragTargetIdx) {
+                if (index >= listContainer.dragTargetIdx && index < listContainer.dragSourceIdx) return listContainer.rowPitch
+              }
+              return 0
+            }
             readonly property bool hasQuickPlay: rowKind === "playlist" || rowKind === "album"
             readonly property bool hasPodcastSave: popup.activeTab === "podcast" && popup.searchActive && !popup.inDrillDown
             readonly property bool podcastSaved: hasPodcastSave && popup.isPodcastSaved(String(modelData.id || ""))
@@ -2462,16 +3756,29 @@ KeyboardPanel {
             readonly property string rowArtUrl: String(modelData.artUrl || "")
             readonly property bool showRowArt: rowArtUrl !== "" && !(isTrackRow && popup.drillMode === "album")
 
+            ListView.delayRemove: isBeingDragged
             width: listView.width
             height: Commons.Style.space(42)
             radius: Commons.Style.cornerRadius
+            opacity: isBeingDragged ? 0.18 : ((isHiddenTrack || isHiddenPlaylist) ? 0.55 : 1.0)
             color: isCurrentTrack
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
-              : (rowArea.containsMouse
+              : ((rowArea.containsMouse || dragHandleArea.containsMouse) && !listContainer.dragActive
                   ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
                   : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.035))
             border.width: isCurrentTrack ? 1 : 0
             border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.48)
+
+            transform: Translate {
+              y: rowDelegate.dragShiftY
+              Behavior on y {
+                enabled: listContainer.dragActive
+                NumberAnimation {
+                  duration: Commons.Style.duration(130)
+                  easing.type: Easing.OutCubic
+                }
+              }
+            }
 
             MouseArea {
               id: rowArea
@@ -2479,11 +3786,8 @@ KeyboardPanel {
               acceptedButtons: Qt.LeftButton | Qt.RightButton
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: function(mouse) {
-                if (mouse.button === Qt.RightButton) {
-                  popup.openRowContextMenu(rowDelegate, mouse.x, mouse.y, rowKind, modelData)
-                  return
-                }
+
+              function triggerRowClick() {
                 if (popup.activeTab === "queue") {
                   popup.playQueueIndex(Number(modelData.index))
                 } else if (popup.drillMode === "playlist") {
@@ -2499,8 +3803,16 @@ KeyboardPanel {
                 } else if (rowKind === "album") {
                   popup.openAlbumTracks(String(modelData.provider || popup.activeTab), String(modelData.id), String(modelData.name), popup.drillMode === "artist")
                 } else {
-                  popup.openPlaylistTracks(String(modelData.provider || popup.activeTab), String(modelData.id), String(modelData.name))
+                  popup.openPlaylistTracks(String(modelData.provider || popup.activeTab), String(modelData.id), String(modelData.name), !!modelData.writable, !!modelData.canRemoveTrack)
                 }
+              }
+
+              onClicked: function(mouse) {
+                if (mouse.button === Qt.RightButton) {
+                  popup.openRowContextMenu(rowDelegate, mouse.x, mouse.y, rowKind, modelData)
+                  return
+                }
+                triggerRowClick()
               }
             }
 
@@ -2555,7 +3867,7 @@ KeyboardPanel {
 
                 Text {
                   anchors.fill: parent
-                  visible: !showRowArt
+                  visible: !showRowArt && !(rowDelegate.rowDraggable && dragHandleArea.containsMouse && !listContainer.dragActive)
                   horizontalAlignment: Text.AlignHCenter
                   verticalAlignment: Text.AlignVCenter
                   textFormat: Text.PlainText
@@ -2572,6 +3884,127 @@ KeyboardPanel {
                   font.family: Commons.Style.font.family
                   font.pixelSize: isTrackRow && !isCurrentTrack ? Commons.Style.font.bodySmall : Commons.Style.font.body
                   font.bold: isCurrentTrack
+                }
+
+                // Hover drag-handle overlay on the left graphic for draggable playlists
+                Rectangle {
+                  anchors.fill: parent
+                  visible: rowDelegate.rowDraggable && dragHandleArea.containsMouse && !listContainer.dragActive
+                  radius: Commons.Style.space(5)
+                  color: showRowArt
+                    ? Qt.rgba(0, 0, 0, 0.58)
+                    : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                  border.width: 1
+                  border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: "\u{F01DD}"
+                    color: Commons.Color.accent
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.body
+                  }
+                }
+
+                // Dedicated drag handle MouseArea on the left graphic (rest of row stays scrollable)
+                MouseArea {
+                  id: dragHandleArea
+                  anchors.fill: parent
+                  anchors.margins: -Commons.Style.space(4)
+                  enabled: rowDelegate.rowDraggable
+                  acceptedButtons: Qt.LeftButton | Qt.RightButton
+                  hoverEnabled: true
+                  preventStealing: true
+                  cursorShape: rowDelegate.isBeingDragged ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                  property bool leftPressed: false
+                  property bool movedIntoDrag: false
+                  property real pressContainerY: 0
+                  property real pressRowY: 0
+
+                  onEntered: {
+                    if (rowDelegate.rowDraggable && !listContainer.dragActive) {
+                      popup.showTip(
+                        leftSlot,
+                        popup.activeTab === "podcast"
+                          ? popup.tr("tooltip.dragPodcast", "Drag to reorder podcast")
+                          : popup.tr("tooltip.dragPlaylist", "Drag to reorder playlist")
+                      )
+                    }
+                  }
+                  onExited: popup.hideTip(leftSlot)
+
+                  onPressed: function(mouse) {
+                    popup.hideTip(leftSlot)
+                    if (mouse.button === Qt.RightButton) {
+                      leftPressed = false
+                      movedIntoDrag = false
+                      var pt = dragHandleArea.mapToItem(rowDelegate, mouse.x, mouse.y)
+                      popup.openRowContextMenu(rowDelegate, pt.x, pt.y, rowKind, modelData)
+                      return
+                    }
+                    if (mouse.button === Qt.LeftButton) {
+                      leftPressed = true
+                      movedIntoDrag = false
+                      pressRowY = dragHandleArea.mapToItem(rowDelegate, 0, mouse.y).y
+                      pressContainerY = dragHandleArea.mapToItem(listContainer, 0, mouse.y).y
+                    }
+                  }
+
+                  onPositionChanged: function(mouse) {
+                    if (!leftPressed || !rowDelegate.rowDraggable) return
+                    var curY = dragHandleArea.mapToItem(listContainer, 0, mouse.y).y
+                    if (!movedIntoDrag && Math.abs(curY - pressContainerY) >= Commons.Style.space(4)) {
+                      movedIntoDrag = true
+                      popup.closeContextMenu()
+                      popup.hideTip(null)
+                      listContainer.dragSourceIdx = rowDelegate.index
+                      listContainer.dragTargetIdx = rowDelegate.index
+                      listContainer.dragOffsetY = pressRowY
+                      listContainer.dragTitle = isTrackRow ? String(modelData.title || "") : String(modelData.name || "")
+                      if (isTrackRow) {
+                        listContainer.dragMeta = String(modelData.artist || "")
+                      } else {
+                        var cnt = Number(modelData.count)
+                        if (popup.activeTab === "podcast") {
+                          var pParts = []
+                          if (modelData.artist) pParts.push(String(modelData.artist))
+                          if (cnt >= 0) pParts.push(popup.trn("meta.tracks", cnt, "%1 tracks").arg(Commons.I18n.formatNumber(cnt)))
+                          listContainer.dragMeta = pParts.join(" · ")
+                        } else {
+                          listContainer.dragMeta = cnt >= 0
+                            ? popup.trn("meta.tracks", cnt, "%1 tracks").arg(Commons.I18n.formatNumber(cnt))
+                            : ""
+                        }
+                      }
+                      listContainer.dragArtUrl = rowDelegate.rowArtUrl
+                      listContainer.dragActive = true
+                    }
+                    if (movedIntoDrag) {
+                      listContainer.updateDragTarget(curY)
+                    }
+                  }
+
+                  onReleased: function(mouse) {
+                    if (mouse.button !== Qt.LeftButton) return
+                    var wasDrag = movedIntoDrag
+                    var wasPressed = leftPressed
+                    leftPressed = false
+                    movedIntoDrag = false
+                    if (wasDrag) {
+                      listContainer.endDrag(true)
+                    } else if (wasPressed && containsMouse) {
+                      rowArea.triggerRowClick()
+                    }
+                  }
+
+                  onCanceled: {
+                    var wasDrag = movedIntoDrag
+                    leftPressed = false
+                    movedIntoDrag = false
+                    if (wasDrag) listContainer.endDrag(false)
+                  }
                 }
               }
 
@@ -2601,7 +4034,11 @@ KeyboardPanel {
                     if (isTrackRow) return String(modelData.artist || "")
                     var cnt = Number(modelData.count)
                     if (rowKind === "artist") {
-                      return cnt >= 0 ? popup.trn("meta.albums", cnt, "%1 albums").arg(Commons.I18n.formatNumber(cnt)) : ""
+                      var albTxt = cnt >= 0 ? popup.trn("meta.albums", cnt, "%1 albums").arg(Commons.I18n.formatNumber(cnt)) : ""
+                      if (popup.searchActive) {
+                        return albTxt !== "" ? popup.tr("meta.artistLabel", "Artist") + " · " + albTxt : popup.tr("meta.artistLabel", "Artist")
+                      }
+                      return albTxt
                     }
                     if (rowKind === "album") {
                       var parts = []
@@ -2619,12 +4056,18 @@ KeyboardPanel {
                 }
               }
 
-              // Right slot: duration (track), quick Play pill (playlist/album), optional Save button (podcast search), or chevron (artist)
+              // Right slot: duration (track), quick Play pill (playlist/album), optional Save/Unhide button, or chevron (artist)
               Item {
                 id: rightSlot
                 width: {
                   if (hasPodcastSave) {
                     if (isTrackRow) return Math.max(Commons.Style.space(36), durText.implicitWidth) + Commons.Style.space(34)
+                    return Commons.Style.space(62)
+                  }
+                  if (isHiddenTrack) {
+                    return Math.max(Commons.Style.space(36), durText.implicitWidth) + Commons.Style.space(34)
+                  }
+                  if (isHiddenPlaylist) {
                     return Commons.Style.space(62)
                   }
                   return isTrackRow ? Math.max(Commons.Style.space(36), durText.implicitWidth) : Commons.Style.space(30)
@@ -2635,14 +4078,58 @@ KeyboardPanel {
                 Text {
                   id: durText
                   visible: isTrackRow
-                  anchors.right: hasPodcastSave ? podSaveBtn.left : parent.right
-                  anchors.rightMargin: hasPodcastSave ? Commons.Style.space(8) : 0
+                  anchors.right: hasPodcastSave ? podSaveBtn.left : (isHiddenTrack ? unhideRowBtn.left : parent.right)
+                  anchors.rightMargin: (hasPodcastSave || isHiddenTrack) ? Commons.Style.space(8) : 0
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: isTrackRow ? String(modelData.duration || "") : ""
                   color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.52)
                   font.family: Commons.Style.font.family
                   font.pixelSize: Commons.Style.font.caption
+                }
+
+                Rectangle {
+                  id: unhideRowBtn
+                  visible: (isHiddenTrack || isHiddenPlaylist) && !hasPodcastSave
+                  anchors.right: isHiddenPlaylist && hasQuickPlay ? quickPlayBtn.left : parent.right
+                  anchors.rightMargin: isHiddenPlaylist && hasQuickPlay ? Commons.Style.space(6) : 0
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
+                  color: unhideRowArea.containsMouse
+                    ? Commons.Color.accent
+                    : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: "\u{F0208}"
+                    color: unhideRowArea.containsMouse ? Commons.Color.background : Commons.Color.accent
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.bodySmall
+                  }
+
+                  MouseArea {
+                    id: unhideRowArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: popup.showTip(
+                      unhideRowBtn,
+                      isHiddenPlaylist
+                        ? popup.tr("menu.unhidePlaylist", "Unhide playlist")
+                        : popup.tr("menu.unhideTrack", "Unhide track")
+                    )
+                    onExited: popup.hideTip(unhideRowBtn)
+                    onClicked: function(mouse) {
+                      mouse.accepted = true
+                      popup.hideTip(unhideRowBtn)
+                      if (isHiddenPlaylist) {
+                        popup.unhidePlaylist(String(modelData.provider || popup.activeTab), String(modelData.id || ""), String(modelData.name || ""))
+                      } else {
+                        popup.unhideTrackInPlaylist(popup.drillProvider, popup.drillId, String(modelData.trackKey || ""), String(modelData.title || ""))
+                      }
+                    }
+                  }
                 }
 
                 Rectangle {
@@ -2741,6 +4228,100 @@ KeyboardPanel {
                   }
                 }
               }
+            }
+          }
+        }
+
+        // Floating drag ghost row shown while manually reordering playlists
+        Rectangle {
+          id: playlistDragGhost
+          visible: listContainer.dragActive
+          z: 30
+          x: 0
+          y: Math.max(0, Math.min(listContainer.height - height, listContainer.dragPointerY - listContainer.dragOffsetY))
+          width: listContainer.width
+          height: Commons.Style.space(42)
+          radius: Commons.Style.cornerRadius
+          scale: 1.015
+          color: Qt.rgba(
+            Commons.Color.popups.background.r,
+            Commons.Color.popups.background.g,
+            Commons.Color.popups.background.b,
+            0.97
+          )
+          border.width: 1
+          border.color: Commons.Color.accent
+
+          Row {
+            anchors.fill: parent
+            anchors.leftMargin: listContainer.dragArtUrl !== "" ? Commons.Style.space(8) : Commons.Style.space(12)
+            anchors.rightMargin: Commons.Style.space(12)
+            spacing: Commons.Style.space(10)
+
+            Item {
+              width: listContainer.dragArtUrl !== "" ? Commons.Style.space(30) : Commons.Style.space(22)
+              height: listContainer.dragArtUrl !== "" ? Commons.Style.space(30) : Commons.Style.space(22)
+              anchors.verticalCenter: parent.verticalCenter
+
+              AlbumArt {
+                anchors.fill: parent
+                visible: listContainer.dragArtUrl !== ""
+                artUrl: listContainer.dragArtUrl
+                activeLoad: listContainer.dragActive && listContainer.dragArtUrl !== ""
+                cornerRadius: Commons.Style.space(5)
+                fallbackIcon: "\u{F0CB8}"
+                fallbackIconColor: Commons.Color.accent
+                fallbackIconSize: Commons.Style.font.bodySmall
+                borderWidth: 1
+                borderColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.5)
+              }
+
+              Text {
+                anchors.centerIn: parent
+                visible: listContainer.dragArtUrl === ""
+                textFormat: Text.PlainText
+                text: "\u{F0CB8}"
+                color: Commons.Color.accent
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.body
+              }
+            }
+
+            Column {
+              width: Math.max(Commons.Style.space(60), parent.width - Commons.Style.space(66))
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: 0
+
+              Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: listContainer.dragTitle
+                color: Commons.Color.accent
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.body
+                font.bold: true
+              }
+
+              Text {
+                width: parent.width
+                visible: listContainer.dragMeta !== ""
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: listContainer.dragMeta
+                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
+              }
+            }
+
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: "\u{F01DD}"
+              color: Commons.Color.accent
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.body
             }
           }
         }
@@ -2985,7 +4566,7 @@ KeyboardPanel {
       border.color: Qt.rgba(Commons.Color.tooltip.border.r, Commons.Color.tooltip.border.g, Commons.Color.tooltip.border.b, 0.35)
       visible: opacity > 0.01
 
-      property real tipShown: popup.tipVisible && popup.tipText !== "" && !popup.contextMenuOpen && !tabStrip.dragActive ? 1 : 0
+      property real tipShown: popup.tipVisible && popup.tipText !== "" && !popup.contextMenuOpen && !tabStrip.dragActive && !listContainer.dragActive ? 1 : 0
       Behavior on tipShown {
         id: tipAnim
         NumberAnimation {

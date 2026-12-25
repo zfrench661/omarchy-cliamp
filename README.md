@@ -10,7 +10,15 @@ An Omarchy shell bar widget (`omarchy-shell` / Quickshell) featuring a live Pipe
 - **Horizontal & vertical bar support** (`top`, `bottom`, `left`, `right`) with `fixedEdge`-aware alignment and transparent bar contrast via `bar.barForeground`.
 - **MPRIS transport & marquee** right in the bar (Previous / Play-Pause / Next, optional compact rounded album artwork thumbnail, mouse wheel to skip, left-click to open the popup, right-click to open the Cliamp TUI).
 - **Album artwork everywhere** — rounded album cover & album subtitle in the Now-Playing header, cover thumbnails in Queue & Playlist track lists, album cover in Album drill-down headers, and an optional compact thumbnail in the horizontal bar (falls back cleanly to themed icons when a track has no art).
-- **Scrollable Cliamp popup switcher** with horizontal tab scrolling (mouse wheel, trackpad swipe, drag, and `<` / `>` arrow buttons), Queue / Spotify / Local / Navidrome (Artists / Albums / Playlists) / Radio / Podcasts / YT Music browsing, live search on Spotify, Navidrome, YouTube & Podcast tabs (including Spotify podcasts in the Podcasts tab when signed into Spotify), shuffle, repeat, and refresh.
+- **Scrollable Cliamp popup switcher** with horizontal tab scrolling (mouse wheel, trackpad swipe, drag, and `<` / `>` arrow buttons), Queue / Spotify / Local / Navidrome (Artists / Albums / Playlists) / Radio / Podcasts / YT Music browsing, live search (including artist chronological discographies and unified Spotify / YouTube / RSS podcast shows & episodes), playlist creation/deletion/sorting/drag-reordering, non-destructive hide/unhide for tracks and playlists, right-click Watch/Listen on source, shuffle, repeat, and refresh.
+
+## Feature Showcase
+
+### Smart Playlist Management & Artist Discovery
+![Playlist management, sorting, drag-to-reorder, hide/unhide, and artist chronological albums](preview-playlists.png)
+
+### Unified Podcasts Hub & 45 Live Audio Visualizers
+![Unified Podcasts Hub and 45 live audio visualizer presets dropdown](preview-podcasts.png)
 
 ## Dependencies
 
@@ -51,9 +59,11 @@ omarchy bar put io.github.zfrench661.cliamp --section left
   - **Click and drag** any tab (including **Queue**) left or right to reorder your bar (order is saved automatically).
   - **Right-click** any source tab (or the source bar) to open a menu to **remove** a source, **add** any provider available in `cliamp` (e.g. Radio, Podcasts, YouTube, Navidrome, Spotify, Local), or **reset** defaults.
   - **Hover** over any control or button (refresh, shuffle, repeat, transport, tabs, quick-play) to see a tooltip.
-  - **Search** directly on the **Spotify**, **Navidrome**, **YouTube / YT Music**, and **Podcasts** tabs (type to search with debounce or press Enter; on Podcasts, searching also pulls in Spotify podcast episodes automatically when signed into Spotify on `cliamp`, with `All / Shows / Spotify` filter pills, `+` or right-click to **Add to Podcasts**, and right-click on saved items to **Remove from Podcasts**).
+  - **Search** directly on the **Spotify**, **Navidrome**, **YouTube / YT Music**, and **Podcasts** tabs (type to search with debounce or press Enter; searching an artist on **Spotify**, **Navidrome**, or **YouTube / YT Music** surfaces matching artists at the top and clicking an artist lists their albums in chronological release order; on **Podcasts**, searching returns both **Spotify / YouTube / RSS shows** and **individual episodes** with `All / Spotify / YouTube / RSS` filter pills, `+` or right-click to **Add to Podcasts** organized by creator, click any saved show to browse all its episodes on that platform, and right-click to **Remove from Podcasts**; use the **Sort** button or drag a saved podcast's left icon up/down to sort by creator, Name (A–Z / Z–A), or custom order).
+  - **Create, sort & manage playlists** right inside **Spotify**, **Navidrome**, **Local**, and **YouTube / YT Music** tabs — click the **Sort** button (or right-click any playlist → **Sort playlists…**) to switch between **Default order**, **Name (A–Z)**, **Name (Z–A)**, or **Custom order**, or **left-click and drag** the left icon/cover of any playlist up/down to manually reorder your list (saved per tab, while the rest of the row scrolls normally); click the `+` button beside the search bar to create a new playlist, right-click any track in search or browse to **Add to playlist…**, right-click any track inside any playlist to **Hide from playlist** (skipped on Play all / Add all; click the compact `󰈉 N` pill in the playlist header to reveal and **Unhide** individual tracks or right-click to **Unhide all**), right-click any **Spotify** or **YT Music** playlist to **Hide playlist** (with a matching `󰈉 N` pill beside the search bar to reveal and restore hidden playlists), and **Delete playlist** on **Navidrome**, **Local**, & custom **YouTube** playlists (**Remove from playlist** on Local & custom YouTube tracks).
   - **Left-click** a song inside a playlist or album to play just that track without dumping the whole list into your queue (use **Play all** or the play icon on a playlist/album to load the whole list).
   - **Right-click** any song in the **Queue** tab for a context menu (**Play now**, **Play next**, **Remove from queue**, **Clear queue**).
+  - **Right-click** any track, album, playlist, podcast episode, or the **Now-Playing** header → **Listen on Spotify / Navidrome / YT Music** or **Watch on Spotify / YouTube** to pause Cliamp and jump straight to the source (preserving your current playback timestamp on Spotify/YouTube videos and episodes).
   - **Right-click** any song (or playlist/album) in a provider list for a context menu (**Play now**, **Play next**, **Add to queue** / **Add all to queue**).
 - **Toggle via IPC**:
   ```bash

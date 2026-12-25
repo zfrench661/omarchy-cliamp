@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 """JSON bridge between Omarchy's io.github.zfrench661.cliamp popup and cliamp v3 IPC."""
 
+import concurrent.futures
+import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
+import tomllib
+import urllib.parse
+import urllib.request
+import uuid
 
 HOME = os.path.expanduser("~")
 CLIAMP_OPEN = os.path.join(HOME, ".local", "bin", "cliamp-open")
@@ -14,6 +21,7 @@ CLIAMP_BIN = os.path.join(HOME, ".local", "bin", "cliamp")
 if not os.path.isfile(CLIAMP_BIN):
     CLIAMP_BIN = "cliamp"
 SOCK_PATH = os.path.join(HOME, ".config", "cliamp", "cliamp.sock")
+CLIAMP_CONFIG_FILE = os.path.join(HOME, ".config", "cliamp", "config.toml")
 SPOTIFY_CREDS_FILE = os.path.join(HOME, ".config", "cliamp", "spotify_credentials.json")
 CACHE_DIR = os.path.join(HOME, ".cache", "omarchy", "cliamp-popup")
 STATE_DIR = os.path.join(
@@ -24,6 +32,19 @@ SOURCES_FILE = os.path.join(STATE_DIR, "cliamp-sources.json")
 QUICKPLAY_FILE = os.path.join(STATE_DIR, "cliamp-quickplay.json")
 VISUALIZER_FILE = os.path.join(STATE_DIR, "cliamp-visualizer.json")
 PODCASTS_FILE = os.path.join(STATE_DIR, "cliamp-podcasts.json")
+YT_PLAYLISTS_FILE = os.path.join(STATE_DIR, "cliamp-yt-playlists.json")
+HIDDEN_FILE = os.path.join(STATE_DIR, "cliamp-hidden.json")
+HIDDEN_PLAYLISTS_FILE = os.path.join(STATE_DIR, "cliamp-hidden-playlists.json")
+PLAYLIST_SORT_FILE = os.path.join(STATE_DIR, "cliamp-playlist-sort.json")
+VALID_PLAYLIST_SORT_MODES = {"default", "name_asc", "name_desc", "custom"}
+YT_PROVIDERS = {"ytmusic", "yt", "youtube"}
+NATIVE_WRITABLE_PROVIDERS = {"spotify", "navidrome", "local"}
+LOCAL_YT_PREFIX = "local-yt:"
+YT_ARTIST_PREFIX = "yt-artist:"
+YT_ALBUM_PREFIX = "yt-album:"
+SPOTIFY_PODCAST_PREFIX = "spotify-podcast:"
+YT_PODCAST_PREFIX = "yt-podcast:"
+DIGITS_RE = re.compile(r"^[0-9]{1,20}$")
 
 PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 VISUALIZER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}$")
@@ -231,65 +252,92 @@ def public_podcast_items(saved):
     out = []
     for entry in saved:
         out.append({k: v for k, v in entry.items() if k != "raw"})
+    # Organize saved podcasts alphabetically by creator/artist, then show name
+    out.sort(key=lambda e: (
+        str(e.get("sortArtist") or e.get("artist") or e.get("name") or "").lower(),
+        str(e.get("name") or e.get("title") or "").lower(),
+    ))
     return out
 
 
 def add_saved_podcast(query, track_index):
     q = clean(query, 120)
     raw = load_search_raw_item("podcast", q, int(track_index))
-    meta = raw.get("provider_meta") if isinstance(raw.get("provider_meta"), dict) else {}
-    path = str(raw.get("path") or "")
-    kind_raw = str(meta.get("kind") or "").strip().lower()
-    title = clean(raw.get("title") or raw.get("name") or os.path.basename(path), 100)
-    artist = clean(raw.get("artist") or "", 70)
-    album = clean(raw.get("album") or "", 80)
-    art_url = clean_art_url(raw.get("album_art_url") or raw.get("cover_art_url") or "") or youtube_thumb_url(path)
-    is_spotify_ep = ":episode:" in path or ":show:" in path or kind_raw in ("episode", "show")
-
-    if kind_raw == "album" or (not is_spotify_ep and meta.get("albumID")):
-        pid = str(meta.get("albumID") or path)[:200]
-        if not pid or not title:
-            raise RuntimeError("Invalid podcast show")
+    # Unified show card (Spotify Podcast show, YouTube Podcast creator, or RSS show)
+    if raw.get("_podcastCard") and raw.get("id"):
         entry = {
             "kind": "album",
-            "id": pid,
-            "name": title,
-            "artist": artist,
+            "id": str(raw.get("id"))[:260],
+            "name": clean(raw.get("name") or "", 100),
+            "artist": clean(raw.get("artist") or "", 80),
+            "sortArtist": clean(raw.get("sortArtist") or raw.get("artist") or raw.get("name") or "", 80),
             "year": 0,
-            "count": -1,
-            "artUrl": art_url,
+            "count": int(raw.get("count")) if isinstance(raw.get("count"), (int, float)) else -1,
+            "artUrl": clean_art_url(raw.get("artUrl") or ""),
             "provider": "podcast",
-            "source": "podcast",
+            "source": str(raw.get("source") or "podcast"),
         }
+        title = entry["name"]
     else:
-        pid = path[:300]
-        if not pid or not title:
-            raise RuntimeError("Invalid podcast episode")
-        display_artist = artist or album
-        if is_spotify_ep:
-            display_artist = f"{display_artist} · Spotify" if display_artist else "Spotify Podcast"
-        entry = {
-            "kind": "track",
-            "id": pid,
-            "title": title,
-            "name": title,
-            "artist": display_artist,
-            "album": album,
-            "artUrl": art_url,
-            "duration": fmt_dur(raw.get("duration") or raw.get("duration_secs")),
-            "provider": "spotify" if is_spotify_ep else "podcast",
-            "source": "spotify" if is_spotify_ep else "podcast",
-            "raw": strip_track_index(raw),
-        }
+        meta = raw.get("provider_meta") if isinstance(raw.get("provider_meta"), dict) else {}
+        path = str(raw.get("path") or "")
+        kind_raw = str(meta.get("kind") or "").strip().lower()
+        title = clean(raw.get("title") or raw.get("name") or os.path.basename(path), 100)
+        artist = clean(raw.get("artist") or "", 70)
+        album = clean(raw.get("album") or "", 80)
+        art_url = clean_art_url(raw.get("album_art_url") or raw.get("cover_art_url") or "") or youtube_thumb_url(path)
+        is_spotify_ep = ":episode:" in path or ":show:" in path or kind_raw in ("episode", "show")
+
+        if kind_raw == "album" or (not is_spotify_ep and meta.get("albumID")):
+            pid = str(meta.get("albumID") or path)[:200]
+            if not pid or not title:
+                raise RuntimeError("Invalid podcast show")
+            entry = {
+                "kind": "album",
+                "id": pid,
+                "name": title,
+                "artist": f"{artist} · RSS" if artist else "RSS Podcast",
+                "sortArtist": artist or title,
+                "year": 0,
+                "count": -1,
+                "artUrl": art_url,
+                "provider": "podcast",
+                "source": "podcast",
+            }
+        else:
+            pid = path[:300]
+            if not pid or not title:
+                raise RuntimeError("Invalid podcast episode")
+            display_artist = artist or album
+            if is_spotify_ep:
+                display_artist = f"{display_artist} · Spotify" if display_artist else "Spotify Podcast"
+            entry = {
+                "kind": "track",
+                "id": pid,
+                "title": title,
+                "name": title,
+                "artist": display_artist,
+                "sortArtist": artist or album or title,
+                "album": album,
+                "artUrl": art_url,
+                "duration": fmt_dur(raw.get("duration") or raw.get("duration_secs")),
+                "provider": "spotify" if is_spotify_ep else "podcast",
+                "source": "spotify" if is_spotify_ep else "podcast",
+                "raw": strip_track_index(raw),
+            }
 
     saved = load_saved_podcasts()
     if not any(x.get("id") == entry["id"] for x in saved):
-        saved.insert(0, entry)
+        saved.append(entry)
         save_saved_podcasts(saved)
+        prepend_custom_playlist_id("podcast", entry["id"])
+    sorted_items, sort_mode, has_custom = apply_playlist_sort("podcast", public_podcast_items(saved))
     return {
         "ok": True,
         "provider": "podcast",
-        "playlists": public_podcast_items(saved),
+        "playlists": sorted_items,
+        "sortMode": sort_mode,
+        "hasCustomOrder": has_custom,
         "addedTitle": title,
         "podcastId": entry["id"],
     }
@@ -308,10 +356,13 @@ def remove_saved_podcast(podcast_id):
         else:
             kept.append(entry)
     save_saved_podcasts(kept)
+    sorted_items, sort_mode, has_custom = apply_playlist_sort("podcast", public_podcast_items(kept))
     return {
         "ok": True,
         "provider": "podcast",
-        "playlists": public_podcast_items(kept),
+        "playlists": sorted_items,
+        "sortMode": sort_mode,
+        "hasCustomOrder": has_custom,
         "removedTitle": removed_title,
         "podcastId": pid,
     }
@@ -323,6 +374,569 @@ def find_saved_podcast_raw(podcast_id):
         if str(entry.get("id") or "") == pid and isinstance(entry.get("raw"), dict):
             return entry["raw"]
     raise RuntimeError("Saved podcast episode not found")
+
+
+def load_yt_playlists():
+    if not os.path.isfile(YT_PLAYLISTS_FILE):
+        return []
+    try:
+        with open(YT_PLAYLISTS_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        raw = data.get("playlists") if isinstance(data, dict) else data
+        if not isinstance(raw, list):
+            return []
+        out = []
+        seen = set()
+        for pl in raw[:100]:
+            if not isinstance(pl, dict):
+                continue
+            pid = str(pl.get("id") or "").strip()
+            name = clean(pl.get("name") or "", 90)
+            if not pid.startswith(LOCAL_YT_PREFIX) or not name or pid in seen:
+                continue
+            seen.add(pid)
+            tracks = [t for t in (pl.get("tracks") or [])[:500] if isinstance(t, dict)]
+            out.append({"id": pid, "name": name, "tracks": tracks})
+        return out
+    except (OSError, ValueError):
+        return []
+
+
+def save_yt_playlists(playlists):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = YT_PLAYLISTS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"playlists": playlists[:100]}, fh, indent=2)
+    os.replace(tmp, YT_PLAYLISTS_FILE)
+
+
+def find_yt_playlist(playlist_id):
+    pid = str(playlist_id or "").strip()
+    for pl in load_yt_playlists():
+        if pl["id"] == pid:
+            return pl
+    raise RuntimeError("Playlist not found")
+
+
+def public_yt_playlists(provider):
+    out = []
+    for pl in load_yt_playlists():
+        art = ""
+        for t in pl["tracks"]:
+            art = clean_art_url(t.get("album_art_url") or t.get("cover_art_url") or "") or youtube_thumb_url(t.get("path"))
+            if art:
+                break
+        out.append({
+            "id": pl["id"],
+            "name": pl["name"],
+            "provider": provider,
+            "count": len(pl["tracks"]),
+            "artUrl": art,
+            "writable": True,
+            "canDelete": True,
+            "canRemoveTrack": True,
+        })
+    return out
+
+
+def load_hidden_map():
+    if not os.path.isfile(HIDDEN_FILE):
+        return {}
+    try:
+        with open(HIDDEN_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return {}
+        out = {}
+        for k, v in data.items():
+            if isinstance(k, str) and isinstance(v, list):
+                out[k] = [str(x) for x in v[:500] if x]
+        return out
+    except (OSError, ValueError):
+        return {}
+
+
+def save_hidden_map(hmap):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = HIDDEN_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(hmap, fh, indent=2)
+    os.replace(tmp, HIDDEN_FILE)
+
+
+def playlist_hidden_key(provider, playlist_id):
+    return f"{validate_provider(provider)}:{str(playlist_id)[:200]}"
+
+
+def track_identity_key(raw_track, norm_track):
+    if isinstance(raw_track, dict):
+        p = str(raw_track.get("path") or "").strip()
+        if p:
+            return p[:320]
+    t = str((norm_track or {}).get("title") or "").strip().lower()
+    a = str((norm_track or {}).get("artist") or "").strip().lower()
+    return f"{t}|{a}"[:240]
+
+
+def get_hidden_set(provider, playlist_id):
+    hmap = load_hidden_map()
+    return set(hmap.get(playlist_hidden_key(provider, playlist_id)) or [])
+
+
+def hide_playlist_track(provider, playlist_id, track_key):
+    key = str(track_key or "").strip()
+    if not key:
+        raise RuntimeError("Missing track key")
+    pkey = playlist_hidden_key(provider, playlist_id)
+    hmap = load_hidden_map()
+    cur = hmap.get(pkey) or []
+    if key not in cur:
+        cur.append(key)
+        hmap[pkey] = cur
+        save_hidden_map(hmap)
+    return fetch_tracks(provider, playlist_id)
+
+
+def unhide_playlist_track(provider, playlist_id, track_key):
+    key = str(track_key or "").strip()
+    pkey = playlist_hidden_key(provider, playlist_id)
+    hmap = load_hidden_map()
+    cur = [x for x in (hmap.get(pkey) or []) if x != key]
+    if cur:
+        hmap[pkey] = cur
+    elif pkey in hmap:
+        del hmap[pkey]
+    save_hidden_map(hmap)
+    return fetch_tracks(provider, playlist_id)
+
+
+def unhide_all_playlist_tracks(provider, playlist_id):
+    pkey = playlist_hidden_key(provider, playlist_id)
+    hmap = load_hidden_map()
+    if pkey in hmap:
+        del hmap[pkey]
+        save_hidden_map(hmap)
+    return fetch_tracks(provider, playlist_id)
+
+
+def load_playlist_sort_map():
+    try:
+        if not os.path.isfile(PLAYLIST_SORT_FILE):
+            return {}
+        with open(PLAYLIST_SORT_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return {}
+        out = {}
+        for k, v in data.items():
+            if not isinstance(k, str) or not isinstance(v, dict):
+                continue
+            mode = str(v.get("mode") or "default").strip().lower()
+            if mode not in VALID_PLAYLIST_SORT_MODES:
+                mode = "default"
+            raw_order = v.get("order") if isinstance(v.get("order"), list) else []
+            order = []
+            seen = set()
+            for item in raw_order[:500]:
+                sid = str(item or "").strip()[:200]
+                if sid and sid not in seen:
+                    order.append(sid)
+                    seen.add(sid)
+            out[k] = {"mode": mode, "order": order}
+        return out
+    except (OSError, ValueError):
+        return {}
+
+
+def save_playlist_sort_map(smap):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = PLAYLIST_SORT_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(smap, fh, indent=2)
+    os.replace(tmp, PLAYLIST_SORT_FILE)
+
+
+def apply_playlist_sort(provider, items):
+    smap = load_playlist_sort_map()
+    entry = smap.get(provider) or {}
+    mode = str(entry.get("mode") or "default")
+    if mode not in VALID_PLAYLIST_SORT_MODES:
+        mode = "default"
+    order = entry.get("order") or []
+    has_custom = len(order) > 0
+    if mode == "custom" and not has_custom:
+        mode = "default"
+
+    out = list(items)
+    if mode == "name_asc":
+        out.sort(key=lambda p: (str(p.get("name") or p.get("title") or "").lower(), str(p.get("id") or "")))
+    elif mode == "name_desc":
+        out.sort(key=lambda p: (str(p.get("name") or p.get("title") or "").lower(), str(p.get("id") or "")), reverse=True)
+    elif mode == "custom" and order:
+        rank = {pid: idx for idx, pid in enumerate(order)}
+        fallback = len(order)
+        out.sort(key=lambda p: (rank.get(str(p.get("id") or ""), fallback),))
+    return out, mode, has_custom
+
+
+def prepend_custom_playlist_id(provider, pid):
+    pid = str(pid or "").strip()[:200]
+    if not pid:
+        return
+    smap = load_playlist_sort_map()
+    entry = smap.get(provider)
+    if not entry or not entry.get("order"):
+        return
+    order = [x for x in entry["order"] if x != pid]
+    order.insert(0, pid)
+    entry["order"] = order[:500]
+    smap[provider] = entry
+    save_playlist_sort_map(smap)
+
+
+def set_playlist_sort_mode(provider, mode):
+    provider = validate_provider(provider)
+    m = str(mode or "default").strip().lower()
+    if m not in VALID_PLAYLIST_SORT_MODES:
+        raise RuntimeError(f"Unsupported sort mode: {mode}")
+    smap = load_playlist_sort_map()
+    entry = smap.get(provider) or {"mode": "default", "order": []}
+    if m == "custom" and not entry.get("order"):
+        m = "default"
+    entry["mode"] = m
+    smap[provider] = entry
+    save_playlist_sort_map(smap)
+    return fetch_playlists(provider, refresh=False)
+
+
+def set_playlist_custom_order(provider, ordered_ids):
+    provider = validate_provider(provider)
+    order = []
+    seen = set()
+    for item in (ordered_ids or [])[:500]:
+        sid = str(item or "").strip()[:200]
+        if sid and sid not in seen:
+            order.append(sid)
+            seen.add(sid)
+    smap = load_playlist_sort_map()
+    smap[provider] = {"mode": "custom" if order else "default", "order": order}
+    save_playlist_sort_map(smap)
+    return fetch_playlists(provider, refresh=False)
+
+
+def reset_playlist_custom_order(provider):
+    provider = validate_provider(provider)
+    smap = load_playlist_sort_map()
+    if provider in smap:
+        del smap[provider]
+        save_playlist_sort_map(smap)
+    return fetch_playlists(provider, refresh=False)
+
+
+def load_hidden_playlists_map():
+    if not os.path.isfile(HIDDEN_PLAYLISTS_FILE):
+        return {}
+    try:
+        with open(HIDDEN_PLAYLISTS_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return {}
+        out = {}
+        for k, v in data.items():
+            if isinstance(k, str) and isinstance(v, list):
+                out[k] = [str(x)[:200] for x in v[:500] if x]
+        return out
+    except (OSError, ValueError):
+        return {}
+
+
+def save_hidden_playlists_map(hmap):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = HIDDEN_PLAYLISTS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(hmap, fh, indent=2)
+    os.replace(tmp, HIDDEN_PLAYLISTS_FILE)
+
+
+def annotate_playlists_hidden(provider, items):
+    hidden_set = set(load_hidden_playlists_map().get(provider) or [])
+    out = []
+    hidden_count = 0
+    for item in items:
+        copy = dict(item)
+        is_hidden = str(copy.get("id") or "") in hidden_set
+        copy["hidden"] = is_hidden
+        if is_hidden:
+            hidden_count += 1
+        out.append(copy)
+    return out, hidden_count
+
+
+def hide_playlist(provider, playlist_id):
+    provider = validate_provider(provider)
+    pid = str(playlist_id or "").strip()[:200]
+    if not pid:
+        raise RuntimeError("Missing playlist id")
+    hmap = load_hidden_playlists_map()
+    cur = hmap.get(provider) or []
+    if pid not in cur:
+        cur.append(pid)
+        hmap[provider] = cur
+        save_hidden_playlists_map(hmap)
+    return fetch_playlists(provider, refresh=False)
+
+
+def unhide_playlist(provider, playlist_id):
+    provider = validate_provider(provider)
+    pid = str(playlist_id or "").strip()[:200]
+    hmap = load_hidden_playlists_map()
+    cur = [x for x in (hmap.get(provider) or []) if x != pid]
+    if cur:
+        hmap[provider] = cur
+    elif provider in hmap:
+        del hmap[provider]
+    save_hidden_playlists_map(hmap)
+    return fetch_playlists(provider, refresh=False)
+
+
+def unhide_all_playlists(provider):
+    provider = validate_provider(provider)
+    hmap = load_hidden_playlists_map()
+    if provider in hmap:
+        del hmap[provider]
+        save_hidden_playlists_map(hmap)
+    return fetch_playlists(provider, refresh=False)
+
+
+def load_navidrome_config():
+    if not os.path.isfile(CLIAMP_CONFIG_FILE):
+        return None
+    try:
+        with open(CLIAMP_CONFIG_FILE, "rb") as fh:
+            data = tomllib.load(fh)
+        nav = data.get("navidrome")
+        if not isinstance(nav, dict):
+            return None
+        raw_url = str(nav.get("url") or "").strip().rstrip("/")
+        user = str(nav.get("user") or "").strip()
+        password = str(nav.get("password") or "")
+        parsed = urllib.parse.urlparse(raw_url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc or not user or not password:
+            return None
+        return raw_url, user, password
+    except (OSError, ValueError):
+        return None
+
+
+def navidrome_subsonic_call(endpoint, extra_params):
+    cfg = load_navidrome_config()
+    if not cfg:
+        raise RuntimeError("Navidrome credentials not configured in cliamp")
+    base_url, user, password = cfg
+    salt = secrets.token_hex(6)
+    token = hashlib.md5((password + salt).encode("utf-8")).hexdigest()
+    params = {
+        "u": user,
+        "t": token,
+        "s": salt,
+        "v": "1.16.1",
+        "c": "cliamp",
+        "f": "json",
+    }
+    params.update(extra_params or {})
+    url = f"{base_url}/rest/{endpoint}.view?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "omarchy-cliamp/1.3"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        raw = resp.read(65536).decode("utf-8", errors="replace")
+    data = json.loads(raw)
+    sub = data.get("subsonic-response") if isinstance(data, dict) else None
+    if not isinstance(sub, dict) or sub.get("status") != "ok":
+        err = sub.get("error") if isinstance(sub, dict) and isinstance(sub.get("error"), dict) else {}
+        raise RuntimeError(clean(err.get("message") or "Navidrome request failed", 140))
+    return sub
+
+
+def is_playlist_deletable(provider, pid, section=""):
+    if str(pid).startswith(LOCAL_YT_PREFIX):
+        return True
+    if provider == "local":
+        return pid not in ("Favorites", "Recently Played") and section != "Favorites"
+    if provider == "navidrome":
+        return load_navidrome_config() is not None
+    return False
+
+
+def is_playlist_track_removable(provider, pid, section=""):
+    if str(pid).startswith(LOCAL_YT_PREFIX):
+        return True
+    if provider == "local":
+        return pid not in ("Favorites", "Recently Played") and section != "Favorites"
+    return False
+
+
+def is_playlist_writable(provider, pid, section=""):
+    if str(pid).startswith(LOCAL_YT_PREFIX):
+        return True
+    if provider == "spotify":
+        return pid != "YOUR MUSIC" and not str(pid).startswith("spotify:album:") and section in ("Your playlists", "")
+    if provider == "navidrome":
+        return True
+    if provider == "local":
+        return pid not in ("Favorites", "Recently Played") and section != "Favorites"
+    return False
+
+
+def create_playlist(provider, name):
+    provider = validate_provider(provider)
+    pname = clean(name, 80)
+    if not pname:
+        raise RuntimeError("Playlist name cannot be empty")
+    if provider in YT_PROVIDERS:
+        pls = load_yt_playlists()
+        pid = LOCAL_YT_PREFIX + uuid.uuid4().hex[:12]
+        pls.insert(0, {"id": pid, "name": pname, "tracks": []})
+        save_yt_playlists(pls)
+        prepend_custom_playlist_id(provider, pid)
+        payload = fetch_playlists(provider, refresh=False)
+        payload["createdName"] = pname
+        payload["createdId"] = pid
+        return payload
+    if provider in NATIVE_WRITABLE_PROVIDERS:
+        ensure_running()
+        res = remote_call("playlist.create", {"provider": provider, "name": pname}, timeout=15)
+        created_id = str(res.get("id") or res.get("playlist") or "")
+        prepend_custom_playlist_id(provider, created_id)
+        payload = fetch_playlists(provider, refresh=True)
+        payload["createdName"] = pname
+        payload["createdId"] = created_id
+        return payload
+    raise RuntimeError(f"Creating playlists is not supported on {provider}")
+
+
+def delete_playlist(provider, playlist_id):
+    provider = validate_provider(provider)
+    pid = str(playlist_id or "").strip()
+    if not pid:
+        raise RuntimeError("Missing playlist id")
+    if pid.startswith(LOCAL_YT_PREFIX):
+        pls = load_yt_playlists()
+        deleted_name = ""
+        kept = []
+        for pl in pls:
+            if pl["id"] == pid:
+                deleted_name = pl["name"]
+            else:
+                kept.append(pl)
+        save_yt_playlists(kept)
+        payload = fetch_playlists(provider, refresh=False)
+        payload["deletedName"] = deleted_name
+        return payload
+    if provider == "navidrome":
+        navidrome_subsonic_call("deletePlaylist", {"id": pid})
+        smap = load_playlist_sort_map()
+        if "navidrome" in smap and isinstance(smap["navidrome"].get("order"), list):
+            smap["navidrome"]["order"] = [x for x in smap["navidrome"]["order"] if x != pid]
+            save_playlist_sort_map(smap)
+        payload = fetch_playlists("navidrome", refresh=True)
+        payload["deletedName"] = ""
+        return payload
+    if provider in NATIVE_WRITABLE_PROVIDERS:
+        ensure_running()
+        remote_call("playlist.delete", {"provider": provider, "playlist": pid}, timeout=15)
+        payload = fetch_playlists(provider, refresh=True)
+        payload["deletedName"] = ""
+        return payload
+    raise RuntimeError(f"Deleting playlists is not supported on {provider}")
+
+
+def resolve_source_track(source_kind, source_provider, source_ref, track_index):
+    idx = int(track_index)
+    if source_kind == "search":
+        return load_search_raw_item(validate_provider(source_provider), clean(source_ref, 120), idx)
+    if source_kind == "playlist":
+        if str(source_ref).startswith(LOCAL_YT_PREFIX):
+            pl = find_yt_playlist(source_ref)
+            if 0 <= idx < len(pl["tracks"]):
+                return pl["tracks"][idx]
+            raise RuntimeError("Track not found")
+        return fetch_raw_track("provider.tracks", {"provider": validate_provider(source_provider), "playlist": str(source_ref)}, idx)
+    if source_kind == "album":
+        if str(source_ref).startswith(YT_ALBUM_PREFIX):
+            prov = validate_provider(source_provider)
+            tracks = fetch_yt_album_tracklist(prov, str(source_ref))
+            if not (0 <= idx < len(tracks)):
+                raise RuntimeError("Track not found")
+            return resolve_yt_album_raw_track(prov, tracks[idx])
+        return fetch_raw_track("provider.album_tracks", {"provider": validate_provider(source_provider), "album": str(source_ref)}, idx)
+    raise RuntimeError(f"Unsupported track source: {source_kind}")
+
+
+def add_track_to_playlist(target_provider, target_playlist_id, source_kind, source_provider, source_ref, track_index):
+    target_provider = validate_provider(target_provider)
+    pid = str(target_playlist_id or "").strip()
+    if not pid:
+        raise RuntimeError("Missing target playlist")
+    ensure_running()
+    raw = resolve_source_track(source_kind, source_provider, source_ref, track_index)
+    clean_track = strip_track_index(raw)
+    title = clean(raw.get("title") or raw.get("name") or "", 90)
+
+    if pid.startswith(LOCAL_YT_PREFIX):
+        pls = load_yt_playlists()
+        target_name = ""
+        found = False
+        new_path = str(clean_track.get("path") or "")
+        for pl in pls:
+            if pl["id"] == pid:
+                found = True
+                target_name = pl["name"]
+                if not new_path or not any(str(t.get("path") or "") == new_path for t in pl["tracks"]):
+                    pl["tracks"].append(clean_track)
+                break
+        if not found:
+            raise RuntimeError("Playlist not found")
+        save_yt_playlists(pls)
+        payload = fetch_playlists(target_provider, refresh=False)
+        payload["addedTitle"] = title
+        payload["playlistName"] = target_name
+        return payload
+
+    if target_provider in NATIVE_WRITABLE_PROVIDERS:
+        remote_call("playlist.add", {"provider": target_provider, "playlist": pid, "tracks": [clean_track]}, timeout=15)
+        payload = fetch_playlists(target_provider, refresh=True)
+        payload["addedTitle"] = title
+        return payload
+
+    raise RuntimeError(f"Cannot add tracks to playlist on {target_provider}")
+
+
+def remove_track_from_playlist(provider, playlist_id, track_index):
+    provider = validate_provider(provider)
+    pid = str(playlist_id or "").strip()
+    idx = int(track_index)
+    if pid.startswith(LOCAL_YT_PREFIX):
+        pls = load_yt_playlists()
+        for pl in pls:
+            if pl["id"] == pid:
+                if 0 <= idx < len(pl["tracks"]):
+                    pl["tracks"].pop(idx)
+                    save_yt_playlists(pls)
+                    return {
+                        "ok": True,
+                        "provider": provider,
+                        "playlist": pid,
+                        "tracks": normalize_tracks(pl["tracks"]),
+                        "playlists": fetch_playlists(provider, refresh=False).get("playlists", []),
+                    }
+                raise RuntimeError("Track index out of range")
+        raise RuntimeError("Playlist not found")
+    if provider in NATIVE_WRITABLE_PROVIDERS:
+        ensure_running()
+        remote_call("playlist.remove", {"provider": provider, "playlist": pid, "index": idx}, timeout=15)
+        res = fetch_tracks(provider, pid)
+        res["playlists"] = fetch_playlists(provider, refresh=True).get("playlists", [])
+        return res
+    raise RuntimeError(f"Cannot remove tracks from playlist on {provider}")
 
 
 def fetch_visualizers():
@@ -488,12 +1102,15 @@ def normalize_tracks(raw_tracks):
         artist = clean(t.get("artist") or t.get("album") or "", 70)
         album = clean(t.get("album") or "", 80)
         art_url = clean_art_url(t.get("album_art_url") or t.get("cover_art_url") or "") or youtube_thumb_url(t.get("path"))
+        src_name, src_video = source_info_for_track(t)
         out.append({
             "index": int(idx),
             "title": title or f"Track {int(idx) + 1}",
             "artist": artist,
             "album": album,
             "artUrl": art_url,
+            "sourceName": src_name,
+            "sourceIsVideo": src_video,
             "duration": fmt_dur(t.get("duration") or t.get("duration_secs")),
         })
     return out
@@ -537,6 +1154,190 @@ def spotify_signed_in(available_providers=None):
         return isinstance(data, dict) and bool(data.get("refresh_token") or data.get("data") or data.get("username"))
     except (OSError, ValueError):
         return False
+
+
+SPOTIFY_EP_RE = re.compile(r"^spotify:episode:([A-Za-z0-9]{10,40})$")
+SPOTIFY_TRACK_RE = re.compile(r"^spotify:track:([A-Za-z0-9]{10,40})$")
+SPOTIFY_ALBUM_RE = re.compile(r"^spotify:album:([A-Za-z0-9]{10,40})$")
+SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
+SAFE_SOURCE_HOSTS = {
+    "open.spotify.com",
+    "www.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+}
+
+
+def source_info_for_track(track_obj):
+    """Return (source_name, is_video) for a cliamp track dict, or ('', False) if local/unknown."""
+    if not isinstance(track_obj, dict):
+        return "", False
+    path = str(track_obj.get("path") or "").strip()
+    meta = track_obj.get("provider_meta") if isinstance(track_obj.get("provider_meta"), dict) else {}
+    if SPOTIFY_EP_RE.match(path):
+        return "Spotify", True
+    if SPOTIFY_TRACK_RE.match(path) or SPOTIFY_ALBUM_RE.match(path):
+        return "Spotify", False
+    if meta.get("navidrome.id") or "/rest/stream" in path:
+        return "Navidrome", False
+    if YT_ID_RE.search(path):
+        if str(meta.get("plugin.id") or "").lower() == "ytmusic" and "music.youtube.com" in path.lower():
+            return "YT Music", False
+        return "YouTube", True
+    if meta.get("podcast.feed"):
+        return "YouTube", True
+    return "", False
+
+
+def video_source_for_track(track_obj):
+    name, _ = source_info_for_track(track_obj)
+    return name
+
+
+def is_watchable_track(track_obj):
+    name, _ = source_info_for_track(track_obj)
+    return name != ""
+
+
+def navidrome_origin_from_path(path):
+    try:
+        parsed = urllib.parse.urlparse(str(path or "").strip())
+        if parsed.scheme in ("http", "https") and parsed.netloc and "/rest/stream" in parsed.path:
+            return f"{parsed.scheme}://{parsed.netloc}/"
+    except Exception:
+        pass
+    return ""
+
+
+def validate_external_url(url, allow_navidrome_origin=""):
+    try:
+        parsed = urllib.parse.urlparse(str(url or "").strip())
+    except Exception:
+        return False
+    if parsed.scheme == "https" and parsed.netloc.lower() in SAFE_SOURCE_HOSTS:
+        return True
+    if allow_navidrome_origin and str(url).startswith(allow_navidrome_origin) and parsed.scheme in ("http", "https"):
+        return True
+    return False
+
+
+def build_video_url(raw_track, position_secs=0, prefer_ytmusic=False):
+    if not isinstance(raw_track, dict):
+        raise RuntimeError("No track selected")
+    path = str(raw_track.get("path") or "").strip()
+    pos = max(0, int(float(position_secs or 0)))
+
+    sm = SPOTIFY_EP_RE.match(path)
+    if sm:
+        url = f"https://open.spotify.com/episode/{sm.group(1)}"
+        if pos > 5:
+            url += f"?t={pos}"
+        return url, ""
+
+    tm = SPOTIFY_TRACK_RE.match(path)
+    if tm:
+        return f"https://open.spotify.com/track/{tm.group(1)}", ""
+
+    am = SPOTIFY_ALBUM_RE.match(path)
+    if am:
+        return f"https://open.spotify.com/album/{am.group(1)}", ""
+
+    ym = YT_ID_RE.search(path)
+    if ym:
+        host = "music.youtube.com" if prefer_ytmusic else "www.youtube.com"
+        url = f"https://{host}/watch?v={ym.group(1)}"
+        if pos > 5:
+            url += f"&t={pos}s"
+        return url, ""
+
+    nav_origin = navidrome_origin_from_path(path)
+    if nav_origin:
+        return nav_origin, nav_origin
+
+    # RSS audio podcast episode: look up matching YouTube video first, fall back to YouTube search
+    title = clean(raw_track.get("title") or raw_track.get("name") or "", 100)
+    artist = clean(raw_track.get("artist") or raw_track.get("album") or "", 70)
+    q = clean(f"{artist} {title}", 120) or title
+    if not q:
+        raise RuntimeError("No source URL available for this item")
+    try:
+        res = remote_call("provider.search", {"provider": "ytmusic", "query": q, "limit": 1}, timeout=12)
+        items = res.get("items") or res.get("tracks") or []
+        if items and isinstance(items[0], dict):
+            ym2 = YT_ID_RE.search(str(items[0].get("path") or ""))
+            if ym2:
+                url = f"https://www.youtube.com/watch?v={ym2.group(1)}"
+                if pos > 5:
+                    url += f"&t={pos}s"
+                return url, ""
+    except Exception:
+        pass
+    return "https://www.youtube.com/results?" + urllib.parse.urlencode({"search_query": q}), ""
+
+
+def launch_url_and_pause(url, allow_navidrome_origin="", title=""):
+    if not validate_external_url(url, allow_navidrome_origin=allow_navidrome_origin):
+        raise RuntimeError("Refused unsafe source URL")
+    try:
+        snap = run_cliamp(["remote", "state"], timeout=4)
+        player = snap.get("player") if isinstance(snap.get("player"), dict) else {}
+        if str(player.get("state") or "").lower() == "playing":
+            remote_call("player.pause", {}, timeout=4)
+    except Exception:
+        pass
+
+    subprocess.Popen(
+        ["xdg-open", url],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    out = build_snapshot()
+    out["videoUrl"] = url
+    out["videoTitle"] = clean(title, 90)
+    return out
+
+
+def launch_video_for_track(raw_track, prefer_ytmusic=False):
+    ensure_running()
+    pos = 0
+    raw_path = str((raw_track or {}).get("path") or "")
+    try:
+        snap = run_cliamp(["remote", "state"], timeout=4)
+        player = snap.get("player") if isinstance(snap.get("player"), dict) else {}
+        cur = snap.get("track") if isinstance(snap.get("track"), dict) else {}
+        if not raw_track:
+            raw_track = cur
+            raw_path = str(cur.get("path") or "")
+        if raw_path and str(cur.get("path") or "") == raw_path:
+            pos = int(float(player.get("position") or 0))
+    except Exception:
+        pass
+
+    url, nav_origin = build_video_url(raw_track, position_secs=pos, prefer_ytmusic=prefer_ytmusic)
+    title = clean((raw_track or {}).get("title") or (raw_track or {}).get("name") or "", 90)
+    return launch_url_and_pause(url, allow_navidrome_origin=nav_origin, title=title)
+
+
+def launch_collection_source(provider, kind, item_id):
+    provider = validate_provider(provider)
+    cid = str(item_id or "").strip()
+    if provider == "spotify":
+        if kind == "album":
+            aid = cid.split(":")[-1] if cid.startswith("spotify:album:") else cid
+            if not SPOTIFY_ID_RE.match(aid):
+                raise RuntimeError("Invalid Spotify album id")
+            return launch_url_and_pause(f"https://open.spotify.com/album/{aid}")
+        if kind == "playlist":
+            if cid == "YOUR MUSIC":
+                return launch_url_and_pause("https://open.spotify.com/collection/tracks")
+            if SPOTIFY_ID_RE.match(cid):
+                return launch_url_and_pause(f"https://open.spotify.com/playlist/{cid}")
+            raise RuntimeError("Invalid Spotify playlist id")
+    if provider in YT_PROVIDERS and kind == "playlist" and cid and not cid.startswith(LOCAL_YT_PREFIX):
+        host = "music.youtube.com" if provider == "ytmusic" else "www.youtube.com"
+        return launch_url_and_pause(f"https://{host}/playlist?" + urllib.parse.urlencode({"list": cid}))
+    raise RuntimeError(f"Cannot open {kind} on {provider}")
 
 
 def build_snapshot():
@@ -623,6 +1424,10 @@ def build_snapshot():
         vis_active = snap_vis
         save_visualizer_name(vis_active)
 
+    cur_src_name, cur_src_video = source_info_for_track(track_obj)
+    if not cur_src_name:
+        cur_src_name, cur_src_video = source_info_for_track(cur_track_obj)
+
     return {
         "ok": True,
         "state": clean(player.get("state") or "stopped", 20).lower(),
@@ -638,6 +1443,9 @@ def build_snapshot():
         "visualizer": vis_active,
         "visualizers": vis_list,
         "spotifySignedIn": spotify_signed_in(available_providers),
+        "canWatchVideo": cur_src_name != "",
+        "videoSource": cur_src_name,
+        "videoSourceIsVideo": cur_src_video,
         "queue": visible_queue,
         "availableProviders": available_providers,
         "enabledSources": enabled_sources,
@@ -677,35 +1485,110 @@ def save_cache(name, ttl, payload):
 def fetch_playlists(provider, refresh=False):
     provider = validate_provider(provider)
     if provider == "podcast":
-        return {"ok": True, "provider": "podcast", "playlists": public_podcast_items(load_saved_podcasts())}
+        sorted_items, sort_mode, has_custom = apply_playlist_sort("podcast", public_podcast_items(load_saved_podcasts()))
+        return {
+            "ok": True,
+            "provider": "podcast",
+            "playlists": sorted_items,
+            "sortMode": sort_mode,
+            "hasCustomOrder": has_custom,
+        }
 
     ttl = CACHE_TTL.get(provider, 60)
     cached = load_cache(f"playlists-{provider}", ttl, refresh)
     if cached is not None:
-        return cached
+        base_items = []
+        for p in (cached.get("playlists") or []):
+            if not isinstance(p, dict):
+                continue
+            item = dict(p)
+            pid_c = str(item.get("id") or "")
+            item["canDelete"] = is_playlist_deletable(provider, pid_c)
+            item["canRemoveTrack"] = is_playlist_track_removable(provider, pid_c)
+            base_items.append(item)
+        if provider in YT_PROVIDERS:
+            remote_only = [p for p in base_items if not str(p.get("id") or "").startswith(LOCAL_YT_PREFIX)]
+            base_items = public_yt_playlists(provider) + remote_only
+        sorted_items, sort_mode, has_custom = apply_playlist_sort(provider, base_items)
+        annotated, hidden_count = annotate_playlists_hidden(provider, sorted_items)
+        return {
+            "ok": True,
+            "provider": provider,
+            "playlists": annotated,
+            "sortMode": sort_mode,
+            "hasCustomOrder": has_custom,
+            "hiddenCount": hidden_count,
+        }
 
     ensure_running()
-    res = remote_call("provider.playlists", {"provider": provider, "limit": 200}, timeout=15)
-    raw = res.get("items") or res.get("playlists") or []
     items = []
-    for p in raw[:200]:
-        if not isinstance(p, dict):
-            continue
-        pid = str(p.get("id") or p.get("name") or "")
-        name = clean(p.get("name") or pid, 90)
-        if not pid or not name:
-            continue
-        count = p.get("track_count")
-        items.append({
-            "id": pid[:200],
-            "name": name,
-            "provider": provider,
-            "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
-            "artUrl": clean_art_url(p.get("album_art_url") or p.get("cover_art_url") or ""),
-        })
+    used_subsonic = False
+    if provider == "navidrome" and load_navidrome_config() is not None:
+        try:
+            sub = navidrome_subsonic_call("getPlaylists", {})
+            raw_pl = (sub.get("playlists") or {}).get("playlist") or []
+            if isinstance(raw_pl, dict):
+                raw_pl = [raw_pl]
+            for p in raw_pl[:200]:
+                if not isinstance(p, dict):
+                    continue
+                pid = str(p.get("id") or "")
+                name = clean(p.get("name") or pid, 90)
+                if not pid or not name:
+                    continue
+                count = p.get("songCount")
+                items.append({
+                    "id": pid[:200],
+                    "name": name,
+                    "provider": "navidrome",
+                    "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
+                    "artUrl": "",
+                    "writable": True,
+                    "canDelete": True,
+                    "canRemoveTrack": False,
+                })
+            used_subsonic = True
+        except Exception:
+            items = []
+
+    if not used_subsonic:
+        res = remote_call("provider.playlists", {"provider": provider, "limit": 200}, timeout=15)
+        raw = res.get("items") or res.get("playlists") or []
+        for p in raw[:200]:
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("id") or p.get("name") or "")
+            name = clean(p.get("name") or pid, 90)
+            if not pid or not name:
+                continue
+            count = p.get("track_count")
+            section = str(p.get("section") or "")
+            writable = is_playlist_writable(provider, pid, section)
+            can_delete = is_playlist_deletable(provider, pid, section)
+            can_remove_track = is_playlist_track_removable(provider, pid, section)
+            items.append({
+                "id": pid[:200],
+                "name": name,
+                "provider": provider,
+                "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
+                "artUrl": clean_art_url(p.get("album_art_url") or p.get("cover_art_url") or ""),
+                "writable": writable,
+                "canDelete": can_delete,
+                "canRemoveTrack": can_remove_track,
+            })
     payload = {"ok": True, "provider": provider, "playlists": items}
     save_cache(f"playlists-{provider}", ttl, payload)
-    return payload
+    combined = (public_yt_playlists(provider) + items) if provider in YT_PROVIDERS else items
+    sorted_items, sort_mode, has_custom = apply_playlist_sort(provider, combined)
+    annotated, hidden_count = annotate_playlists_hidden(provider, sorted_items)
+    return {
+        "ok": True,
+        "provider": provider,
+        "playlists": annotated,
+        "sortMode": sort_mode,
+        "hasCustomOrder": has_custom,
+        "hiddenCount": hidden_count,
+    }
 
 
 def fetch_artists(provider, refresh=False):
@@ -755,51 +1638,673 @@ def fetch_albums(provider, refresh=False):
     return payload
 
 
+def sort_albums_by_release(albums):
+    return sorted(
+        albums,
+        key=lambda a: (
+            0 if int(a.get("year") or 0) > 0 else 1,
+            int(a.get("year") or 0),
+            str(a.get("name") or "").lower(),
+        ),
+    )
+
+
+def save_spotify_artist_cache(artist_map):
+    if not artist_map:
+        return
+    try:
+        os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
+        cpath = os.path.join(CACHE_DIR, "spotify-artists.json")
+        existing = {}
+        if os.path.isfile(cpath):
+            try:
+                with open(cpath, "r", encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, ValueError):
+                pass
+        existing.update(artist_map)
+        # Keep cache bounded to most recent 40 artists
+        if len(existing) > 40:
+            keys = list(existing.keys())[-40:]
+            existing = {k: existing[k] for k in keys}
+        tmp = cpath + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(existing, fh)
+        os.replace(tmp, cpath)
+    except OSError:
+        pass
+
+
+def load_spotify_artist_cache(artist_id):
+    cpath = os.path.join(CACHE_DIR, "spotify-artists.json")
+    if os.path.isfile(cpath):
+        try:
+            with open(cpath, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and isinstance(data.get(artist_id), list):
+                return data[artist_id]
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def itunes_get_json(endpoint, params, timeout=5):
+    """Fetch bounded JSON from fixed Apple iTunes HTTPS API for album discographies."""
+    if endpoint not in ("search", "lookup"):
+        return {}
+    url = f"https://itunes.apple.com/{endpoint}?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "omarchy-cliamp/1.2"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read(262144)
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    return data if isinstance(data, dict) else {}
+
+
+def itunes_art_hi(url):
+    u = clean_art_url(url)
+    if not u:
+        return ""
+    return re.sub(r"/\d+x\d+bb\.", "/600x600bb.", u)
+
+
+def save_json_map_cache(filename, updates, max_keys=40):
+    if not updates:
+        return
+    try:
+        os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
+        cpath = os.path.join(CACHE_DIR, filename)
+        existing = {}
+        if os.path.isfile(cpath):
+            try:
+                with open(cpath, "r", encoding="utf-8") as fh:
+                    loaded = json.load(fh)
+                if isinstance(loaded, dict):
+                    existing = loaded
+            except (OSError, ValueError):
+                pass
+        existing.update(updates)
+        if len(existing) > max_keys:
+            keys = list(existing.keys())[-max_keys:]
+            existing = {k: existing[k] for k in keys}
+        tmp = cpath + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(existing, fh)
+        os.replace(tmp, cpath)
+    except OSError:
+        pass
+
+
+def load_json_map_cache(filename, key):
+    cpath = os.path.join(CACHE_DIR, filename)
+    if os.path.isfile(cpath):
+        try:
+            with open(cpath, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and key in data:
+                return data[key]
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def normalize_itunes_albums(results, provider, artist_id_filter=None):
+    albums = []
+    seen = set()
+    for item in (results or [])[:80]:
+        if not isinstance(item, dict):
+            continue
+        if item.get("wrapperType") != "collection" and item.get("collectionType") != "Album":
+            continue
+        cid = str(item.get("collectionId") or "")
+        if not DIGITS_RE.match(cid):
+            continue
+        if artist_id_filter is not None and str(item.get("artistId") or "") != str(artist_id_filter):
+            continue
+        name = clean(item.get("collectionName") or "", 95)
+        if not name:
+            continue
+        artist = clean(item.get("artistName") or "", 70)
+        rel = str(item.get("releaseDate") or "")
+        year = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else 0
+        count = item.get("trackCount")
+        count_int = int(count) if isinstance(count, (int, float)) and count >= 0 else -1
+        dedupe = (name.lower(), year)
+        if dedupe in seen:
+            continue
+        seen.add(dedupe)
+        albums.append({
+            "id": YT_ALBUM_PREFIX + cid,
+            "name": name,
+            "artist": artist,
+            "year": year,
+            "count": count_int,
+            "artUrl": itunes_art_hi(item.get("artworkUrl100") or item.get("artworkUrl60") or ""),
+            "provider": provider,
+        })
+    return sort_albums_by_release(albums)
+
+
+def build_yt_artist_matches(query, provider):
+    q_low = clean(query, 120).lower()
+    if len(q_low) < 2:
+        return [], {}
+    try:
+        data = itunes_get_json("search", {"term": query, "entity": "album", "limit": 50}, timeout=5)
+    except Exception:
+        return [], {}
+
+    grouped = {}
+    for item in (data.get("results") or [])[:80]:
+        if not isinstance(item, dict):
+            continue
+        artist_id = str(item.get("artistId") or "")
+        artist_name = clean(item.get("artistName") or "", 90)
+        if not DIGITS_RE.match(artist_id) or not artist_name:
+            continue
+        score = match_score(artist_name, q_low)
+        if score == 0:
+            continue
+        entry = grouped.get(artist_id)
+        if entry is None:
+            entry = {"id": artist_id, "name": artist_name, "score": score, "raw": []}
+            grouped[artist_id] = entry
+        entry["raw"].append(item)
+
+    ranked = sorted(
+        grouped.values(),
+        key=lambda e: (-e["score"], -len(e["raw"]), e["name"].lower()),
+    )[:4]
+
+    artist_rows = []
+    cache_map = {}
+    for entry in ranked:
+        albs = normalize_itunes_albums(entry["raw"], provider)
+        if not albs:
+            continue
+        yt_aid = YT_ARTIST_PREFIX + entry["id"]
+        cache_map[yt_aid] = albs
+        artist_rows.append({
+            "kind": "artist",
+            "id": yt_aid,
+            "name": entry["name"],
+            "count": len(albs),
+            "provider": provider,
+            "source": provider,
+        })
+    return artist_rows, cache_map
+
+
+def fetch_yt_album_tracklist(provider, album_id):
+    cid = str(album_id)[len(YT_ALBUM_PREFIX):] if str(album_id).startswith(YT_ALBUM_PREFIX) else str(album_id)
+    if not DIGITS_RE.match(cid):
+        raise RuntimeError("Invalid album id")
+    cache_key = YT_ALBUM_PREFIX + cid
+    cached = load_json_map_cache("yt-albums.json", cache_key)
+    if isinstance(cached, list) and cached:
+        return cached
+
+    data = itunes_get_json("lookup", {"id": cid, "entity": "song", "limit": 100}, timeout=6)
+    tracks = []
+    for item in (data.get("results") or [])[:200]:
+        if not isinstance(item, dict) or item.get("wrapperType") != "track":
+            continue
+        title = clean(item.get("trackName") or "", 100)
+        if not title:
+            continue
+        artist = clean(item.get("artistName") or "", 70)
+        album = clean(item.get("collectionName") or "", 80)
+        ms = item.get("trackTimeMillis")
+        secs = int(float(ms) / 1000.0) if isinstance(ms, (int, float)) and ms > 0 else 0
+        art_url = itunes_art_hi(item.get("artworkUrl100") or item.get("artworkUrl60") or "")
+        tracks.append({
+            "index": len(tracks),
+            "title": title,
+            "artist": artist,
+            "album": album,
+            "artUrl": art_url,
+            "duration": fmt_dur(secs),
+            "duration_secs": secs,
+        })
+    if tracks:
+        save_json_map_cache("yt-albums.json", {cache_key: tracks}, max_keys=40)
+    return tracks
+
+
+def resolve_yt_album_raw_track(provider, track_meta):
+    q = clean(f"{track_meta.get('artist', '')} {track_meta.get('title', '')}", 120)
+    res = remote_call("provider.search", {"provider": provider, "query": q, "limit": 1}, timeout=20)
+    items = res.get("items") or res.get("tracks") or []
+    if not items or not isinstance(items[0], dict):
+        raise RuntimeError(f"Could not find \"{track_meta.get('title', '')}\" on {provider}")
+    raw = strip_track_index(dict(items[0]))
+    if track_meta.get("title"):
+        raw["title"] = track_meta["title"]
+    if track_meta.get("artist"):
+        raw["artist"] = track_meta["artist"]
+    if track_meta.get("album"):
+        raw["album"] = track_meta["album"]
+    if track_meta.get("artUrl"):
+        raw["album_art_url"] = track_meta["artUrl"]
+    return raw
+
+
+def resolve_yt_album_tracks_batch(provider, album_id):
+    meta_tracks = fetch_yt_album_tracklist(provider, album_id)
+    if not meta_tracks:
+        raise RuntimeError("No tracks found for album")
+    ordered = [None] * len(meta_tracks)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        futs = {pool.submit(resolve_yt_album_raw_track, provider, t): i for i, t in enumerate(meta_tracks[:30])}
+        for fut in concurrent.futures.as_completed(futs):
+            idx = futs[fut]
+            try:
+                ordered[idx] = fut.result()
+            except Exception:
+                pass
+    resolved = [x for x in ordered if isinstance(x, dict)]
+    if not resolved:
+        raise RuntimeError("Could not resolve album tracks on YouTube")
+    return resolved
+
+
+EP_DATE_RE = re.compile(r"\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b")
+EP_NUM_RE = re.compile(r"(?:#|\b(?:ep\.?|episode)\s*#?\s*)(\d{1,5})\b", re.IGNORECASE)
+
+
+def podcast_episode_sort_key(item, orig_pos):
+    if not isinstance(item, dict):
+        return (0, "", 0, 0, orig_pos)
+    meta = item.get("provider_meta") if isinstance(item.get("provider_meta"), dict) else {}
+    pub = str(meta.get("podcast.published") or "").strip()
+    title = str(item.get("title") or item.get("name") or "")
+    if not pub:
+        dm = EP_DATE_RE.search(title)
+        if dm:
+            pub = dm.group(0)
+    year = item.get("year")
+    year_int = int(year) if isinstance(year, (int, float)) and year > 0 else (int(pub[:4]) if len(pub) >= 4 and pub[:4].isdigit() else 0)
+    ep_num = 0
+    nm = EP_NUM_RE.search(title)
+    if nm:
+        try:
+            ep_num = int(nm.group(1))
+        except ValueError:
+            ep_num = 0
+    elif isinstance(item.get("track_number"), (int, float)) and item.get("track_number") > 0:
+        ep_num = int(item.get("track_number"))
+
+    # Negate numeric fields for descending sort; keep ISO date string via inverted ordinal tuple
+    pub_tuple = tuple(-int(p) for p in pub.split("-")) if re.match(r"^\d{4}-\d{2}-\d{2}$", pub) else (0, 0, 0)
+    has_date = 0 if pub_tuple != (0, 0, 0) else 1
+    has_year = 0 if year_int > 0 else 1
+    has_ep = 0 if ep_num > 0 else 1
+    return (has_date, pub_tuple, has_year, -year_int, has_ep, -ep_num, orig_pos)
+
+
+def sort_podcast_episodes_latest(raw_episodes):
+    indexed = list(enumerate(raw_episodes or []))
+    indexed.sort(key=lambda pair: podcast_episode_sort_key(pair[1], pair[0]))
+    return [item for _, item in indexed]
+
+
+def save_podcast_show_episodes(show_id, raw_episodes):
+    if not show_id or not raw_episodes:
+        return
+    ordered = sort_podcast_episodes_latest([strip_track_index(x) for x in raw_episodes[:60] if isinstance(x, dict)])
+    save_json_map_cache(
+        "podcast-shows.json",
+        {show_id: {"ts": time.time(), "items": ordered}},
+        max_keys=40,
+    )
+
+
+def fetch_podcast_show_raw_episodes(show_id, force_refresh=False):
+    sid = str(show_id or "")
+    if not force_refresh:
+        cached = load_json_map_cache("podcast-shows.json", sid)
+        if isinstance(cached, dict) and isinstance(cached.get("items"), list) and cached["items"]:
+            if time.time() - float(cached.get("ts") or 0) < 300:
+                return sort_podcast_episodes_latest(cached["items"])
+
+    ensure_running()
+    if sid.startswith(SPOTIFY_PODCAST_PREFIX):
+        q = clean(sid[len(SPOTIFY_PODCAST_PREFIX):], 120)
+        if not q:
+            return []
+        _, _, episodes = fetch_spotify_search_pages(q, need_episodes=True)
+        raw = sort_podcast_episodes_latest([strip_track_index(ep) for ep in episodes[:50] if isinstance(ep, dict)])
+        if raw:
+            save_podcast_show_episodes(sid, raw)
+        return raw
+
+    if sid.startswith(YT_PODCAST_PREFIX):
+        payload = sid[len(YT_PODCAST_PREFIX):]
+        if "\t" in payload:
+            channel, orig_q = payload.split("\t", 1)
+        else:
+            channel, orig_q = payload, payload
+        channel = clean(channel, 90)
+        search_q = clean(channel if "podcast" in channel.lower() else f"{channel} podcast", 120)
+        res = remote_call("provider.search", {"provider": "ytmusic", "query": search_q, "limit": 30}, timeout=20)
+        raw_all = [t for t in (res.get("items") or res.get("tracks") or [])[:50] if isinstance(t, dict)]
+        chan_low = channel.lower()
+        exact = [t for t in raw_all if clean(t.get("artist") or "", 90).lower() == chan_low]
+        chosen = exact if len(exact) >= 2 else raw_all
+        raw = sort_podcast_episodes_latest([strip_track_index(t) for t in chosen[:40]])
+        if raw:
+            save_podcast_show_episodes(sid, raw)
+        return raw
+
+    return []
+
+
+def search_youtube_podcast_shows(query):
+    q = clean(query, 120)
+    if not q:
+        return [], {}
+    yt_q = q if "podcast" in q.lower() else f"{q} podcast"
+    try:
+        res = remote_call("provider.search", {"provider": "ytmusic", "query": yt_q, "limit": 25}, timeout=20)
+        raw_items = [t for t in (res.get("items") or res.get("tracks") or [])[:35] if isinstance(t, dict)]
+    except Exception:
+        return [], {}
+
+    grouped = {}
+    order = []
+    for item in raw_items:
+        channel = clean(item.get("artist") or "", 80)
+        if not channel:
+            continue
+        key = channel.lower()
+        if key not in grouped:
+            grouped[key] = {"name": channel, "items": []}
+            order.append(key)
+        grouped[key]["items"].append(item)
+
+    q_low = q.lower()
+    ranked = sorted(
+        grouped.values(),
+        key=lambda g: (
+            -(1 if match_score(g["name"], q_low) > 0 else 0),
+            -(1 if len(g["items"]) >= 2 else 0),
+            -len(g["items"]),
+        ),
+    )[:3]
+
+    cards = []
+    ep_cache = {}
+    for g in ranked:
+        eps = g["items"]
+        if not eps:
+            continue
+        sid = f"{YT_PODCAST_PREFIX}{g['name']}\t{q}"[:240]
+        art = ""
+        for ep in eps:
+            art = clean_art_url(ep.get("album_art_url") or "") or youtube_thumb_url(ep.get("path"))
+            if art:
+                break
+        ep_cache[sid] = eps
+        cards.append({
+            "_podcastCard": True,
+            "kind": "album",
+            "id": sid,
+            "name": g["name"],
+            "artist": f"{g['name']} · YouTube",
+            "sortArtist": g["name"],
+            "year": 0,
+            "count": len(eps),
+            "artUrl": art,
+            "provider": "podcast",
+            "source": "youtube",
+        })
+    return cards, ep_cache
+
+
+def match_score(name, query_low):
+    low = str(name or "").strip().lower()
+    if not low or not query_low:
+        return 0
+    if low == query_low:
+        return 3
+    if low.startswith(query_low):
+        return 2
+    if query_low in low:
+        return 1
+    return 0
+
+
+def build_spotify_artist_matches(raw_albums, query):
+    q_low = clean(query, 120).lower()
+    if not q_low:
+        return [], {}
+
+    grouped = {}
+    for item in raw_albums:
+        if not isinstance(item, dict):
+            continue
+        meta = item.get("provider_meta") if isinstance(item.get("provider_meta"), dict) else {}
+        path = str(item.get("path") or "")
+        aid = str(meta.get("albumID") or (path.split(":")[-1] if path.startswith("spotify:album:") else "") or "")
+        title = clean(item.get("title") or item.get("name") or "", 95)
+        if not aid or not title:
+            continue
+        raw_artist = clean(item.get("artist") or "", 120)
+        year = item.get("year")
+        year_int = int(year) if isinstance(year, (int, float)) and year > 0 else 0
+        count = item.get("track_count")
+        count_int = int(count) if isinstance(count, (int, float)) and count >= 0 else -1
+        art_url = clean_art_url(item.get("album_art_url") or item.get("cover_art_url") or "")
+
+        parts = [p.strip() for p in raw_artist.split(",") if p.strip()]
+        for artist_name in parts:
+            score = match_score(artist_name, q_low)
+            if score == 0:
+                continue
+            key = artist_name.lower()
+            entry = grouped.get(key)
+            if entry is None:
+                entry = {"name": artist_name, "score": score, "albums": [], "seen": set()}
+                grouped[key] = entry
+            elif score > entry["score"]:
+                entry["score"] = score
+            dedupe_key = (title.lower(), year_int)
+            if dedupe_key in entry["seen"]:
+                continue
+            entry["seen"].add(dedupe_key)
+            entry["albums"].append({
+                "id": aid[:200],
+                "name": title,
+                "artist": raw_artist,
+                "year": year_int,
+                "count": count_int,
+                "artUrl": art_url,
+                "provider": "spotify",
+            })
+
+    ranked = sorted(
+        grouped.values(),
+        key=lambda e: (-e["score"], -len(e["albums"]), e["name"].lower()),
+    )[:4]
+
+    artist_rows = []
+    cache_map = {}
+    for entry in ranked:
+        sorted_albums = sort_albums_by_release(entry["albums"])
+        if not sorted_albums:
+            continue
+        sp_artist_id = "spotify-artist:" + entry["name"]
+        cache_map[sp_artist_id] = sorted_albums
+        artist_rows.append({
+            "kind": "artist",
+            "id": sp_artist_id[:200],
+            "name": entry["name"],
+            "count": len(sorted_albums),
+            "provider": "spotify",
+            "source": "spotify",
+        })
+    return artist_rows, cache_map
+
+
 def fetch_artist_albums(provider, artist_id):
     provider = validate_provider(provider)
+    aid = str(artist_id)
+    if provider == "spotify":
+        cached = load_spotify_artist_cache(aid)
+        if cached is not None:
+            return {
+                "ok": True,
+                "provider": "spotify",
+                "artist": aid[:200],
+                "albums": sort_albums_by_release(cached),
+            }
+        artist_name = aid[len("spotify-artist:"):] if aid.startswith("spotify-artist:") else aid
+        ensure_running()
+        raw_albums, _, _ = fetch_spotify_search_pages(artist_name, need_episodes=False)
+        _, cache_map = build_spotify_artist_matches(raw_albums, artist_name)
+        albums = cache_map.get(aid)
+        if albums is None and cache_map:
+            albums = next(iter(cache_map.values()))
+        if albums:
+            save_spotify_artist_cache({aid: albums})
+        return {
+            "ok": True,
+            "provider": "spotify",
+            "artist": aid[:200],
+            "albums": sort_albums_by_release(albums or []),
+        }
+
+    if provider in YT_PROVIDERS and aid.startswith(YT_ARTIST_PREFIX):
+        raw_id = aid[len(YT_ARTIST_PREFIX):]
+        albums = []
+        if DIGITS_RE.match(raw_id):
+            try:
+                data = itunes_get_json("lookup", {"id": raw_id, "entity": "album", "limit": 60}, timeout=6)
+                albums = normalize_itunes_albums(data.get("results"), provider, artist_id_filter=raw_id)
+            except Exception:
+                albums = []
+        if not albums:
+            cached = load_json_map_cache("yt-artists.json", aid)
+            if isinstance(cached, list):
+                albums = [dict(a, provider=provider) for a in cached if isinstance(a, dict)]
+        if albums:
+            save_json_map_cache("yt-artists.json", {aid: albums}, max_keys=40)
+        return {
+            "ok": True,
+            "provider": provider,
+            "artist": aid[:200],
+            "albums": sort_albums_by_release(albums),
+        }
+
     ensure_running()
     res = remote_call(
         "provider.artist_albums",
-        {"provider": provider, "artist": str(artist_id), "limit": MAX_ITEMS},
+        {"provider": provider, "artist": aid, "limit": MAX_ITEMS},
         timeout=15,
     )
     return {
         "ok": True,
         "provider": provider,
-        "artist": str(artist_id)[:200],
-        "albums": normalize_albums(res.get("items"), provider),
+        "artist": aid[:200],
+        "albums": sort_albums_by_release(normalize_albums(res.get("items"), provider)),
     }
+
+
+def annotate_playlist_tracks(provider, playlist_id, raw_tracks):
+    hidden_set = get_hidden_set(provider, playlist_id)
+    norm = normalize_tracks(raw_tracks)
+    raw_dicts = [t for t in (raw_tracks or [])[:MAX_ITEMS] if isinstance(t, dict)]
+    hidden_count = 0
+    for i, tr in enumerate(norm):
+        raw_t = raw_dicts[i] if i < len(raw_dicts) else None
+        tkey = track_identity_key(raw_t, tr)
+        is_hidden = tkey in hidden_set
+        if is_hidden:
+            hidden_count += 1
+        tr["trackKey"] = tkey
+        tr["hidden"] = is_hidden
+    return norm, hidden_count
 
 
 def fetch_tracks(provider, playlist_id):
     provider = validate_provider(provider)
+    pid = str(playlist_id)
+    if pid.startswith(LOCAL_YT_PREFIX):
+        pl = find_yt_playlist(pid)
+        tracks, hidden_count = annotate_playlist_tracks(provider, pid, pl["tracks"])
+        return {
+            "ok": True,
+            "provider": provider,
+            "playlist": pid[:200],
+            "hiddenCount": hidden_count,
+            "tracks": tracks,
+        }
     ensure_running()
     res = remote_call(
         "provider.tracks",
-        {"provider": provider, "playlist": str(playlist_id), "limit": 200},
+        {"provider": provider, "playlist": pid, "limit": 200},
         timeout=15,
     )
+    raw_items = res.get("items") or res.get("tracks") or []
+    tracks, hidden_count = annotate_playlist_tracks(provider, pid, raw_items)
     return {
         "ok": True,
         "provider": provider,
-        "playlist": str(playlist_id)[:200],
-        "tracks": normalize_tracks(res.get("items") or res.get("tracks")),
+        "playlist": pid[:200],
+        "hiddenCount": hidden_count,
+        "tracks": tracks,
     }
 
 
 def fetch_album_tracks(provider, album_id):
     provider = validate_provider(provider)
+    aid = str(album_id)
+    if aid.startswith(SPOTIFY_PODCAST_PREFIX) or aid.startswith(YT_PODCAST_PREFIX):
+        raw_eps = fetch_podcast_show_raw_episodes(aid)
+        tracks = normalize_tracks(raw_eps)
+        if aid.startswith(SPOTIFY_PODCAST_PREFIX):
+            for t in tracks:
+                if not t.get("artist"):
+                    t["artist"] = "Spotify Podcast"
+        return {
+            "ok": True,
+            "provider": provider,
+            "album": aid[:240],
+            "tracks": tracks,
+        }
+    if provider in YT_PROVIDERS and aid.startswith(YT_ALBUM_PREFIX):
+        tracks = fetch_yt_album_tracklist(provider, aid)
+        return {
+            "ok": True,
+            "provider": provider,
+            "album": aid[:200],
+            "tracks": [
+                {
+                    "index": t["index"],
+                    "title": t["title"],
+                    "artist": t["artist"],
+                    "album": t["album"],
+                    "artUrl": t["artUrl"],
+                    "duration": t["duration"],
+                }
+                for t in tracks
+            ],
+        }
     ensure_running()
     res = remote_call(
         "provider.album_tracks",
-        {"provider": provider, "album": str(album_id), "limit": 200},
+        {"provider": provider, "album": aid, "limit": 200},
         timeout=15,
     )
+    raw_items = res.get("items") or res.get("tracks") or []
+    if provider == "podcast":
+        raw_items = sort_podcast_episodes_latest(raw_items)
     return {
         "ok": True,
         "provider": provider,
-        "album": str(album_id)[:200],
-        "tracks": normalize_tracks(res.get("items") or res.get("tracks")),
+        "album": aid[:200],
+        "tracks": normalize_tracks(raw_items),
     }
 
 
@@ -932,52 +2437,240 @@ def search_provider(provider, query):
 
     if provider == "spotify":
         albums, tracks, _ = fetch_spotify_search_pages(q, need_episodes=False)
+        artist_rows, artist_cache = build_spotify_artist_matches(albums, q)
+        if artist_cache:
+            save_spotify_artist_cache(artist_cache)
         raw = tracks[:18] + albums[:15]
         save_search_cache(provider, q, raw)
         return {
             "ok": True,
             "provider": provider,
             "query": q,
-            "items": normalize_search_items(raw, provider),
+            "items": artist_rows + normalize_search_items(raw, provider),
         }
 
-    if provider == "podcast":
-        combined = []
+    if provider == "navidrome":
+        artist_rows = []
         try:
-            res = remote_call(
-                "provider.search",
-                {"provider": "podcast", "query": q, "limit": 20},
-                timeout=20,
-            )
-            for t in (res.get("items") or res.get("tracks") or [])[:20]:
-                if isinstance(t, dict):
-                    entry = dict(t)
-                    entry["_source"] = "podcast"
-                    combined.append(entry)
+            q_low = q.lower()
+            nav_artists = fetch_artists("navidrome", refresh=False).get("artists") or []
+            matched = []
+            for a in nav_artists:
+                if not isinstance(a, dict):
+                    continue
+                score = match_score(a.get("name"), q_low)
+                if score > 0:
+                    matched.append((score, a))
+            matched.sort(key=lambda pair: (-pair[0], str(pair[1].get("name") or "").lower()))
+            for _, a in matched[:5]:
+                artist_rows.append({
+                    "kind": "artist",
+                    "id": str(a.get("id") or "")[:200],
+                    "name": clean(a.get("name") or "", 90),
+                    "count": int(a.get("count")) if isinstance(a.get("count"), (int, float)) else -1,
+                    "provider": "navidrome",
+                    "source": "navidrome",
+                })
         except Exception:
             pass
 
-        spotify_included = False
-        if spotify_signed_in():
-            try:
-                _, _, episodes = fetch_spotify_search_pages(q, need_episodes=True)
-                for ep in episodes[:25]:
-                    entry = dict(ep)
-                    entry["_source"] = "spotify"
-                    combined.append(entry)
-                spotify_included = len(episodes) > 0
-            except Exception:
-                pass
+        res = remote_call(
+            "provider.search",
+            {"provider": "navidrome", "query": q, "limit": 30},
+            timeout=20,
+        )
+        raw = [t for t in (res.get("items") or res.get("tracks") or [])[:60] if isinstance(t, dict)]
+        save_search_cache("navidrome", q, raw)
+        return {
+            "ok": True,
+            "provider": "navidrome",
+            "query": q,
+            "items": artist_rows + normalize_search_items(raw, "navidrome"),
+        }
 
-        # Strip private helper key before caching raw cliamp track dicts
-        clean_raw = [{k: v for k, v in item.items() if k != "_source"} for item in combined]
-        save_search_cache(provider, q, clean_raw)
+    if provider == "podcast":
+        rss_items = []
+        sp_episodes = []
+        yt_cards = []
+        yt_ep_cache = {}
+        sp_signed = spotify_signed_in()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            rss_fut = pool.submit(remote_call, "provider.search", {"provider": "podcast", "query": q, "limit": 15}, 20)
+            yt_fut = pool.submit(search_youtube_podcast_shows, q)
+            sp_fut = pool.submit(fetch_spotify_search_pages, q, True) if sp_signed else None
+
+            try:
+                rss_res = rss_fut.result()
+                rss_items = [t for t in (rss_res.get("items") or rss_res.get("tracks") or [])[:15] if isinstance(t, dict)]
+            except Exception:
+                rss_items = []
+
+            try:
+                yt_cards, yt_ep_cache = yt_fut.result()
+            except Exception:
+                yt_cards, yt_ep_cache = [], {}
+
+            if sp_fut is not None:
+                try:
+                    _, _, sp_episodes = sp_fut.result()
+                except Exception:
+                    sp_episodes = []
+
+        # Pick best show/creator label from top matching RSS show if available
+        best_show_name = q.title()
+        best_host = ""
+        best_rss_art = ""
+        if rss_items:
+            top_rss = rss_items[0]
+            cand_title = clean(top_rss.get("title") or top_rss.get("name") or "", 95)
+            cand_host = clean(top_rss.get("artist") or "", 70)
+            if cand_title:
+                best_show_name = cand_title
+            if cand_host:
+                best_host = cand_host
+            best_rss_art = clean_art_url(top_rss.get("album_art_url") or "")
+
+        cards = []
+        if sp_episodes:
+            sp_sid = f"{SPOTIFY_PODCAST_PREFIX}{q}"[:240]
+            save_podcast_show_episodes(sp_sid, sp_episodes)
+            sp_art = ""
+            for ep in sp_episodes:
+                sp_art = clean_art_url(ep.get("album_art_url") or "")
+                if sp_art:
+                    break
+            sp_creator = best_host or best_show_name
+            cards.append({
+                "_podcastCard": True,
+                "kind": "album",
+                "id": sp_sid,
+                "name": best_show_name,
+                "artist": f"{sp_creator} · Spotify" if best_host else "Spotify Podcast",
+                "sortArtist": sp_creator,
+                "year": 0,
+                "count": len(sp_episodes),
+                "artUrl": sp_art or best_rss_art,
+                "provider": "podcast",
+                "source": "spotify",
+            })
+
+        yt_raw_episodes = []
+        for yt_sid, yt_eps in yt_ep_cache.items():
+            save_podcast_show_episodes(yt_sid, yt_eps)
+            yt_raw_episodes.extend(yt_eps)
+        cards.extend(yt_cards[:2])
+
+        for t in rss_items[:6]:
+            meta = t.get("provider_meta") if isinstance(t.get("provider_meta"), dict) else {}
+            feed_id = str(meta.get("albumID") or t.get("path") or "")[:200]
+            title = clean(t.get("title") or t.get("name") or "", 95)
+            if not feed_id or not title:
+                continue
+            host = clean(t.get("artist") or "", 70)
+            cards.append({
+                "_podcastCard": True,
+                "kind": "album",
+                "id": feed_id,
+                "name": title,
+                "artist": f"{host} · RSS" if host else "RSS Podcast",
+                "sortArtist": host or title,
+                "year": 0,
+                "count": -1,
+                "artUrl": clean_art_url(t.get("album_art_url") or ""),
+                "provider": "podcast",
+                "source": "podcast",
+            })
+
+        # Append individual matching episodes (Spotify + YouTube) right below the show cards
+        cache_entries = list(cards)
+        public_items = []
+        for idx, card in enumerate(cards):
+            entry = {k: v for k, v in card.items() if k != "_podcastCard"}
+            entry["index"] = idx
+            public_items.append(entry)
+
+        seen_ep_paths = set()
+        for ep in sp_episodes[:12]:
+            if not isinstance(ep, dict):
+                continue
+            ep_path = str(ep.get("path") or "")
+            if ep_path and ep_path in seen_ep_paths:
+                continue
+            if ep_path:
+                seen_ep_paths.add(ep_path)
+            ep_idx = len(cache_entries)
+            cache_entries.append(strip_track_index(ep))
+            ep_title = clean(ep.get("title") or ep.get("name") or "", 100)
+            ep_artist = clean(ep.get("artist") or "", 70)
+            public_items.append({
+                "kind": "track",
+                "index": ep_idx,
+                "id": ep_path[:300],
+                "title": ep_title or f"Episode {ep_idx + 1}",
+                "artist": f"{ep_artist} · Spotify" if ep_artist else "Spotify Episode",
+                "album": clean(ep.get("album") or "", 80),
+                "artUrl": clean_art_url(ep.get("album_art_url") or ep.get("cover_art_url") or ""),
+                "duration": fmt_dur(ep.get("duration") or ep.get("duration_secs")),
+                "provider": "podcast",
+                "source": "spotify",
+            })
+
+        for ep in yt_raw_episodes[:12]:
+            if not isinstance(ep, dict):
+                continue
+            ep_path = str(ep.get("path") or "")
+            if ep_path and ep_path in seen_ep_paths:
+                continue
+            if ep_path:
+                seen_ep_paths.add(ep_path)
+            ep_idx = len(cache_entries)
+            cache_entries.append(strip_track_index(ep))
+            ep_title = clean(ep.get("title") or ep.get("name") or "", 100)
+            ep_artist = clean(ep.get("artist") or "", 70)
+            public_items.append({
+                "kind": "track",
+                "index": ep_idx,
+                "id": ep_path[:300],
+                "title": ep_title or f"Episode {ep_idx + 1}",
+                "artist": f"{ep_artist} · YouTube" if ep_artist else "YouTube Episode",
+                "album": "",
+                "artUrl": clean_art_url(ep.get("album_art_url") or "") or youtube_thumb_url(ep_path),
+                "duration": fmt_dur(ep.get("duration") or ep.get("duration_secs")),
+                "provider": "podcast",
+                "source": "youtube",
+            })
+
+        save_search_cache("podcast", q, cache_entries)
+        return {
+            "ok": True,
+            "provider": "podcast",
+            "query": q,
+            "spotifyIncluded": len(sp_episodes) > 0,
+            "youtubeIncluded": len(yt_cards) > 0,
+            "items": public_items,
+        }
+
+    if provider in YT_PROVIDERS:
+        artist_rows = []
+        raw = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            yt_fut = pool.submit(remote_call, "provider.search", {"provider": provider, "query": q, "limit": 30}, 20)
+            art_fut = pool.submit(build_yt_artist_matches, q, provider)
+            res = yt_fut.result()
+            raw = [t for t in (res.get("items") or res.get("tracks") or [])[:60] if isinstance(t, dict)]
+            try:
+                artist_rows, yt_artist_cache = art_fut.result()
+                if yt_artist_cache:
+                    save_json_map_cache("yt-artists.json", yt_artist_cache, max_keys=40)
+            except Exception:
+                artist_rows = []
+        save_search_cache(provider, q, raw)
         return {
             "ok": True,
             "provider": provider,
             "query": q,
-            "spotifyIncluded": spotify_included,
-            "items": normalize_search_items(combined, provider),
+            "items": artist_rows + normalize_search_items(raw, provider),
         }
 
     res = remote_call(
@@ -1193,6 +2886,136 @@ def main():
                 raise RuntimeError("usage: enqueue-saved-podcast <podcast_id> [--next]")
             ensure_running()
             out = enqueue_raw_track(find_saved_podcast_raw(args[1]), play_next=("--next" in args[2:]))
+        elif cmd == "create-playlist":
+            if len(args) < 3:
+                raise RuntimeError("usage: create-playlist <provider> <name>")
+            out = create_playlist(args[1], args[2])
+        elif cmd == "delete-playlist":
+            if len(args) < 3:
+                raise RuntimeError("usage: delete-playlist <provider> <playlist_id>")
+            out = delete_playlist(args[1], args[2])
+        elif cmd == "add-to-playlist":
+            if len(args) < 7:
+                raise RuntimeError("usage: add-to-playlist <target_provider> <target_playlist_id> <source_kind> <source_provider> <source_ref> <index>")
+            out = add_track_to_playlist(args[1], args[2], args[3], args[4], args[5], int(args[6]))
+        elif cmd == "remove-from-playlist":
+            if len(args) < 4:
+                raise RuntimeError("usage: remove-from-playlist <provider> <playlist_id> <index>")
+            out = remove_track_from_playlist(args[1], args[2], int(args[3]))
+        elif cmd == "hide-track":
+            if len(args) < 4:
+                raise RuntimeError("usage: hide-track <provider> <playlist_id> <track_key>")
+            out = hide_playlist_track(args[1], args[2], args[3])
+        elif cmd == "unhide-track":
+            if len(args) < 4:
+                raise RuntimeError("usage: unhide-track <provider> <playlist_id> <track_key>")
+            out = unhide_playlist_track(args[1], args[2], args[3])
+        elif cmd == "unhide-all":
+            if len(args) < 3:
+                raise RuntimeError("usage: unhide-all <provider> <playlist_id>")
+            out = unhide_all_playlist_tracks(args[1], args[2])
+        elif cmd == "hide-playlist":
+            if len(args) < 3:
+                raise RuntimeError("usage: hide-playlist <provider> <playlist_id>")
+            out = hide_playlist(args[1], args[2])
+        elif cmd == "unhide-playlist":
+            if len(args) < 3:
+                raise RuntimeError("usage: unhide-playlist <provider> <playlist_id>")
+            out = unhide_playlist(args[1], args[2])
+        elif cmd == "unhide-all-playlists":
+            if len(args) < 2:
+                raise RuntimeError("usage: unhide-all-playlists <provider>")
+            out = unhide_all_playlists(args[1])
+        elif cmd == "set-playlist-sort":
+            if len(args) < 3:
+                raise RuntimeError("usage: set-playlist-sort <provider> <default|name_asc|name_desc|custom>")
+            out = set_playlist_sort_mode(args[1], args[2])
+        elif cmd == "set-playlist-order":
+            if len(args) < 3:
+                raise RuntimeError("usage: set-playlist-order <provider> <json_id_list>")
+            try:
+                ids = json.loads(args[2])
+            except ValueError as exc:
+                raise RuntimeError("Invalid playlist order JSON") from exc
+            if not isinstance(ids, list):
+                raise RuntimeError("Playlist order must be a JSON list")
+            out = set_playlist_custom_order(args[1], ids)
+        elif cmd == "reset-playlist-order":
+            if len(args) < 2:
+                raise RuntimeError("usage: reset-playlist-order <provider>")
+            out = reset_playlist_custom_order(args[1])
+        elif cmd == "open-video":
+            if len(args) < 2:
+                raise RuntimeError("usage: open-video <current|queue|playlist|album|search|saved|collection> ...")
+            mode = args[1]
+            if mode == "current":
+                out = launch_video_for_track(None)
+            elif mode == "queue":
+                if len(args) < 3:
+                    raise RuntimeError("usage: open-video queue <index>")
+                ensure_running()
+                q_res = remote_call("queue.list", {"limit": 500}, timeout=5)
+                q_items = q_res.get("items") or q_res.get("tracks") or []
+                idx = int(args[2])
+                raw_tr = None
+                for i, item in enumerate(q_items):
+                    if isinstance(item, dict) and (item.get("index") == idx or (item.get("index") is None and i == idx)):
+                        raw_tr = item
+                        break
+                if raw_tr is None and 0 <= idx < len(q_items):
+                    raw_tr = q_items[idx]
+                if not isinstance(raw_tr, dict):
+                    raise RuntimeError("Queued track not found")
+                out = launch_video_for_track(raw_tr)
+            elif mode == "playlist":
+                if len(args) < 5:
+                    raise RuntimeError("usage: open-video playlist <provider> <playlist_id> <index>")
+                prov = validate_provider(args[2])
+                pid = str(args[3])
+                idx = int(args[4])
+                if pid.startswith(LOCAL_YT_PREFIX):
+                    pl = find_yt_playlist(pid)
+                    if not (0 <= idx < len(pl["tracks"])):
+                        raise RuntimeError("Track not found")
+                    raw_tr = pl["tracks"][idx]
+                else:
+                    raw_tr = fetch_raw_track("provider.tracks", {"provider": prov, "playlist": pid}, idx)
+                out = launch_video_for_track(raw_tr, prefer_ytmusic=(prov == "ytmusic"))
+            elif mode == "album":
+                if len(args) < 5:
+                    raise RuntimeError("usage: open-video album <provider> <album_id> <index>")
+                prov = validate_provider(args[2])
+                aid = str(args[3])
+                idx = int(args[4])
+                if aid.startswith(SPOTIFY_PODCAST_PREFIX) or aid.startswith(YT_PODCAST_PREFIX):
+                    eps = fetch_podcast_show_raw_episodes(aid)
+                    if not (0 <= idx < len(eps)):
+                        raise RuntimeError("Episode not found")
+                    raw_ep = eps[idx]
+                elif aid.startswith(YT_ALBUM_PREFIX):
+                    tracks = fetch_yt_album_tracklist(prov, aid)
+                    if not (0 <= idx < len(tracks)):
+                        raise RuntimeError("Track not found")
+                    raw_ep = resolve_yt_album_raw_track(prov, tracks[idx])
+                else:
+                    raw_ep = fetch_raw_track("provider.album_tracks", {"provider": prov, "album": aid}, idx)
+                out = launch_video_for_track(raw_ep, prefer_ytmusic=(prov == "ytmusic"))
+            elif mode == "search":
+                if len(args) < 5:
+                    raise RuntimeError("usage: open-video search <provider> <query> <index>")
+                prov = validate_provider(args[2])
+                raw_ep = load_search_raw_item(prov, clean(args[3], 120), int(args[4]))
+                out = launch_video_for_track(raw_ep, prefer_ytmusic=(prov == "ytmusic"))
+            elif mode == "saved":
+                if len(args) < 3:
+                    raise RuntimeError("usage: open-video saved <podcast_id>")
+                out = launch_video_for_track(find_saved_podcast_raw(args[2]))
+            elif mode == "collection":
+                if len(args) < 5:
+                    raise RuntimeError("usage: open-video collection <provider> <album|playlist> <id>")
+                out = launch_collection_source(args[2], args[3], args[4])
+            else:
+                raise RuntimeError(f"Unsupported open-video mode: {mode}")
         elif cmd == "play-queue":
             if len(args) < 2:
                 raise RuntimeError("usage: play-queue <index>")
@@ -1244,57 +3067,146 @@ def main():
         elif cmd == "play-playlist-track":
             if len(args) < 4:
                 raise RuntimeError("usage: play-playlist-track <provider> <playlist_id> <index>")
-            out = play_single_track(
-                args[1],
-                "provider.tracks",
-                {"provider": validate_provider(args[1]), "playlist": str(args[2])},
-                int(args[3]),
-            )
+            if str(args[2]).startswith(LOCAL_YT_PREFIX):
+                ensure_running()
+                pl = find_yt_playlist(args[2])
+                idx = int(args[3])
+                if not (0 <= idx < len(pl["tracks"])):
+                    raise RuntimeError("Track not found")
+                out = play_raw_track(pl["tracks"][idx])
+            else:
+                out = play_single_track(
+                    args[1],
+                    "provider.tracks",
+                    {"provider": validate_provider(args[1]), "playlist": str(args[2])},
+                    int(args[3]),
+                )
         elif cmd == "play-album-track":
             if len(args) < 4:
                 raise RuntimeError("usage: play-album-track <provider> <album_id> <index>")
-            out = play_single_track(
-                args[1],
-                "provider.album_tracks",
-                {"provider": validate_provider(args[1]), "album": str(args[2])},
-                int(args[3]),
-            )
+            aid = str(args[2])
+            if aid.startswith(SPOTIFY_PODCAST_PREFIX) or aid.startswith(YT_PODCAST_PREFIX):
+                ensure_running()
+                eps = fetch_podcast_show_raw_episodes(aid)
+                idx = int(args[3])
+                if not (0 <= idx < len(eps)):
+                    raise RuntimeError("Episode not found")
+                out = play_raw_track(eps[idx])
+            elif aid.startswith(YT_ALBUM_PREFIX):
+                prov = validate_provider(args[1])
+                ensure_running()
+                tracks = fetch_yt_album_tracklist(prov, aid)
+                idx = int(args[3])
+                if not (0 <= idx < len(tracks)):
+                    raise RuntimeError("Track not found")
+                out = play_raw_track(resolve_yt_album_raw_track(prov, tracks[idx]))
+            else:
+                out = play_single_track(
+                    args[1],
+                    "provider.album_tracks",
+                    {"provider": validate_provider(args[1]), "album": aid},
+                    int(args[3]),
+                )
         elif cmd == "enqueue-playlist-track":
             if len(args) < 4:
                 raise RuntimeError("usage: enqueue-playlist-track <provider> <playlist_id> <index> [--next]")
-            out = enqueue_single_track(
-                args[1],
-                "provider.tracks",
-                {"provider": validate_provider(args[1]), "playlist": str(args[2])},
-                int(args[3]),
-                play_next=("--next" in args[4:]),
-            )
+            if str(args[2]).startswith(LOCAL_YT_PREFIX):
+                ensure_running()
+                pl = find_yt_playlist(args[2])
+                idx = int(args[3])
+                if not (0 <= idx < len(pl["tracks"])):
+                    raise RuntimeError("Track not found")
+                out = enqueue_raw_track(pl["tracks"][idx], play_next=("--next" in args[4:]))
+            else:
+                out = enqueue_single_track(
+                    args[1],
+                    "provider.tracks",
+                    {"provider": validate_provider(args[1]), "playlist": str(args[2])},
+                    int(args[3]),
+                    play_next=("--next" in args[4:]),
+                )
         elif cmd == "enqueue-album-track":
             if len(args) < 4:
                 raise RuntimeError("usage: enqueue-album-track <provider> <album_id> <index> [--next]")
-            out = enqueue_single_track(
-                args[1],
-                "provider.album_tracks",
-                {"provider": validate_provider(args[1]), "album": str(args[2])},
-                int(args[3]),
-                play_next=("--next" in args[4:]),
-            )
+            aid = str(args[2])
+            if aid.startswith(SPOTIFY_PODCAST_PREFIX) or aid.startswith(YT_PODCAST_PREFIX):
+                ensure_running()
+                eps = fetch_podcast_show_raw_episodes(aid)
+                idx = int(args[3])
+                if not (0 <= idx < len(eps)):
+                    raise RuntimeError("Episode not found")
+                out = enqueue_raw_track(eps[idx], play_next=("--next" in args[4:]))
+            elif aid.startswith(YT_ALBUM_PREFIX):
+                prov = validate_provider(args[1])
+                ensure_running()
+                tracks = fetch_yt_album_tracklist(prov, aid)
+                idx = int(args[3])
+                if not (0 <= idx < len(tracks)):
+                    raise RuntimeError("Track not found")
+                out = enqueue_raw_track(resolve_yt_album_raw_track(prov, tracks[idx]), play_next=("--next" in args[4:]))
+            else:
+                out = enqueue_single_track(
+                    args[1],
+                    "provider.album_tracks",
+                    {"provider": validate_provider(args[1]), "album": aid},
+                    int(args[3]),
+                    play_next=("--next" in args[4:]),
+                )
         elif cmd == "enqueue-playlist":
             if len(args) < 3:
                 raise RuntimeError("usage: enqueue-playlist <provider> <playlist_id>")
-            out = enqueue_collection(
-                args[1],
-                "provider.tracks",
-                {"provider": validate_provider(args[1]), "playlist": str(args[2])},
-            )
+            prov = validate_provider(args[1])
+            pid = str(args[2])
+            hidden_set = get_hidden_set(prov, pid)
+            if pid.startswith(LOCAL_YT_PREFIX):
+                ensure_running()
+                pl = find_yt_playlist(pid)
+                raw_items = [strip_track_index(t) for t in pl["tracks"][:200] if track_identity_key(t, None) not in hidden_set]
+                if not raw_items:
+                    raise RuntimeError("Playlist is empty")
+                remote_call("queue.add", {"tracks": raw_items}, timeout=15)
+                out = build_snapshot()
+                out["addedCount"] = len(raw_items)
+            elif hidden_set:
+                ensure_running()
+                res = remote_call("provider.tracks", {"provider": prov, "playlist": pid, "limit": 200}, timeout=15)
+                raw_items = [strip_track_index(t) for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict) and track_identity_key(t, None) not in hidden_set]
+                if not raw_items:
+                    raise RuntimeError("No visible tracks to add")
+                remote_call("queue.add", {"tracks": raw_items}, timeout=15)
+                out = build_snapshot()
+                out["addedCount"] = len(raw_items)
+            else:
+                out = enqueue_collection(
+                    prov,
+                    "provider.tracks",
+                    {"provider": prov, "playlist": pid},
+                )
         elif cmd == "enqueue-album":
             if len(args) < 3:
                 raise RuntimeError("usage: enqueue-album <provider> <album_id>")
-            out = enqueue_collection(
-                args[1],
-                "provider.album_tracks",
-                {"provider": validate_provider(args[1]), "album": str(args[2])},
-            )
+            aid = str(args[2])
+            if aid.startswith(SPOTIFY_PODCAST_PREFIX) or aid.startswith(YT_PODCAST_PREFIX):
+                ensure_running()
+                raw_items = fetch_podcast_show_raw_episodes(aid)[:50]
+                if not raw_items:
+                    raise RuntimeError("No episodes to add")
+                remote_call("queue.add", {"tracks": raw_items}, timeout=15)
+                out = build_snapshot()
+                out["addedCount"] = len(raw_items)
+            elif aid.startswith(YT_ALBUM_PREFIX):
+                prov = validate_provider(args[1])
+                ensure_running()
+                raw_items = resolve_yt_album_tracks_batch(prov, aid)
+                remote_call("queue.add", {"tracks": raw_items}, timeout=15)
+                out = build_snapshot()
+                out["addedCount"] = len(raw_items)
+            else:
+                out = enqueue_collection(
+                    args[1],
+                    "provider.album_tracks",
+                    {"provider": validate_provider(args[1]), "album": aid},
+                )
         elif cmd == "add-source":
             if len(args) < 2:
                 raise RuntimeError("usage: add-source <provider>")
@@ -1345,17 +3257,68 @@ def main():
         elif cmd == "play-playlist":
             if len(args) < 3:
                 raise RuntimeError("usage: play-playlist <provider> <playlist_id> [index]")
-            params = {"provider": args[1], "playlist": args[2]}
-            if len(args) >= 4 and args[3] != "":
-                params["index"] = int(args[3])
-            out = load_and_play(params)
+            prov = validate_provider(args[1])
+            pid = str(args[2])
+            hidden_set = get_hidden_set(prov, pid)
+            if pid.startswith(LOCAL_YT_PREFIX):
+                ensure_running()
+                pl = find_yt_playlist(pid)
+                raw_items = [strip_track_index(t) for t in pl["tracks"][:200] if track_identity_key(t, None) not in hidden_set]
+                if not raw_items:
+                    raise RuntimeError("Playlist is empty")
+                save_quickplay_path("")
+                remote_call("queue.clear", {}, timeout=8)
+                remote_call("queue.add", {"tracks": raw_items, "play": True}, timeout=15)
+                if len(args) >= 4 and args[3] != "" and int(args[3]) > 0:
+                    remote_call("queue.play", {"index": int(args[3])}, timeout=8)
+                out = build_snapshot()
+            elif hidden_set:
+                ensure_running()
+                res = remote_call("provider.tracks", {"provider": prov, "playlist": pid, "limit": 200}, timeout=15)
+                raw_items = [strip_track_index(t) for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict) and track_identity_key(t, None) not in hidden_set]
+                if not raw_items:
+                    raise RuntimeError("No visible tracks to play")
+                save_quickplay_path("")
+                remote_call("queue.clear", {}, timeout=8)
+                remote_call("queue.add", {"tracks": raw_items, "play": True}, timeout=15)
+                if len(args) >= 4 and args[3] != "" and int(args[3]) > 0:
+                    remote_call("queue.play", {"index": int(args[3])}, timeout=8)
+                out = build_snapshot()
+            else:
+                params = {"provider": prov, "playlist": pid}
+                if len(args) >= 4 and args[3] != "":
+                    params["index"] = int(args[3])
+                out = load_and_play(params)
         elif cmd == "play-album":
             if len(args) < 3:
                 raise RuntimeError("usage: play-album <provider> <album_id> [index]")
-            params = {"provider": args[1], "album": args[2]}
-            if len(args) >= 4 and args[3] != "":
-                params["index"] = int(args[3])
-            out = load_and_play(params)
+            aid = str(args[2])
+            if aid.startswith(SPOTIFY_PODCAST_PREFIX) or aid.startswith(YT_PODCAST_PREFIX):
+                ensure_running()
+                raw_items = fetch_podcast_show_raw_episodes(aid)[:50]
+                if not raw_items:
+                    raise RuntimeError("No episodes to play")
+                save_quickplay_path("")
+                remote_call("queue.clear", {}, timeout=8)
+                remote_call("queue.add", {"tracks": raw_items, "play": True}, timeout=15)
+                if len(args) >= 4 and args[3] != "" and int(args[3]) > 0:
+                    remote_call("queue.play", {"index": int(args[3])}, timeout=8)
+                out = build_snapshot()
+            elif aid.startswith(YT_ALBUM_PREFIX):
+                prov = validate_provider(args[1])
+                ensure_running()
+                raw_items = resolve_yt_album_tracks_batch(prov, aid)
+                save_quickplay_path("")
+                remote_call("queue.clear", {}, timeout=8)
+                remote_call("queue.add", {"tracks": raw_items, "play": True}, timeout=15)
+                if len(args) >= 4 and args[3] != "" and int(args[3]) > 0:
+                    remote_call("queue.play", {"index": int(args[3])}, timeout=8)
+                out = build_snapshot()
+            else:
+                params = {"provider": args[1], "album": aid}
+                if len(args) >= 4 and args[3] != "":
+                    params["index"] = int(args[3])
+                out = load_and_play(params)
         elif cmd in ("toggle", "next", "prev", "play", "pause"):
             ensure_running()
             remote_call(f"player.{cmd}", {}, timeout=6)
