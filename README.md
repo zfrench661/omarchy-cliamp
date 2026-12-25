@@ -1,5 +1,7 @@
 # Cliamp Visualizer & Switcher (`io.github.zfrench661.cliamp`)
 
+![Cliamp Visualizer & Switcher preview](preview.png)
+
 An Omarchy shell bar widget (`omarchy-shell` / Quickshell) featuring a live PipeWire/Pulse "Rain" FFT audio visualizer, MPRIS transport controls, scrolling now-playing track info, and a scrollable popup switcher for [cliamp](https://github.com/bjarneo/cliamp) queues, playlists, artists, and albums across Spotify, Local, Navidrome, Radio, and YT Music.
 
 ## Features
