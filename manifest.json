@@ -17,7 +17,7 @@
     "allowMultiple": false,
     "defaultSection": "left",
     "defaults": {
-      "maxTrackWidth": 280,
+      "maxTrackWidth": 220,
       "showBarArt": true
     },
     "schema": [
@@ -25,10 +25,10 @@
         "key": "maxTrackWidth",
         "type": "number",
         "label": "Max track width",
-        "min": 120,
+        "min": 80,
         "max": 520,
         "step": 20,
-        "default": 280
+        "default": 220
       },
       {
         "key": "showBarArt",

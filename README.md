@@ -8,7 +8,8 @@ An Omarchy shell bar widget (`omarchy-shell` / Quickshell) featuring a live Pipe
 
 - **Live audio visualizer with all 45 Cliamp presets** (`Rain`, `Bars`, `ClassicPeak`, `ClassicLED`, `Bricks`, `Wave`, `Mirror`, `Stereo`, `Flame`, `Matrix`, `Sakura`, `Heartbeat`, `Omarchy`, `WaveSheet`, `IonCloud`, `None`, and more) powered by `parec` (`@DEFAULT_MONITOR@`) and a lightweight Python/NumPy FFT stream — syncs directly with Cliamp's active visualizer setting and pauses automatically when set to `None`, hidden, locked, or covered by a fullscreen window.
 - **Horizontal & vertical bar support** (`top`, `bottom`, `left`, `right`) with `fixedEdge`-aware alignment and transparent bar contrast via `bar.barForeground`.
-- **MPRIS transport & marquee** right in the bar (Previous / illuminated theme-accent Play-Pause / Next, optional compact rounded album artwork thumbnail, mouse wheel to skip, left-click to open the popup, right-click to open the Cliamp TUI).
+- **MPRIS transport & responsive marquee** right in the bar (Previous / illuminated theme-accent Play-Pause / Next, optional compact rounded album artwork thumbnail, mouse wheel to skip, left-click to open the popup, right-click to open the Cliamp TUI) — automatically scales the visualizer, spacing, and track text to the available bar space on any monitor or laptop layout so it never overlaps neighboring bar widgets.
+- **Seamless First-Time Sign-In & Agent-Assisted Setup** — fresh Omarchy installs always show **Spotify**, **YT Music**, and **Navidrome** tabs with inline Sign-In cards (even before `cliamp` is running), 1-click YouTube Music browser-cookie connect, inline Navidrome login with live connection verification, a toolbar **Accounts** manager, and a built-in **Agent-Assisted Setup** launcher with tailored click-by-click prompts for **Spotify**, **YouTube Music**, **Spotify + YouTube**, and **Navidrome** that auto-detects installed AI coding agents (`Claude Code`, `Codex`, `Antigravity`, `Pi`, `OpenCode`, `Gemini CLI`) and automatically opens the required setup webpages (`developer.spotify.com/dashboard`, `music.youtube.com`, etc.).
 - **Album & artist artwork everywhere** — prominent `78×78` album cover & interactive seek bar in the Now-Playing header, most-played song album artwork previews on playlists (auto-hydrated in the background), circular artist portraits on Navidrome, cover thumbnails in Queue & track lists, album cover in Album drill-down headers, and an optional compact thumbnail in the horizontal bar (falls back cleanly to themed icons when unavailable).
 - **Scrollable Cliamp popup switcher** with brand-icon tabs (mouse wheel, trackpad swipe, drag, and `<` / `>` arrow buttons), Queue / Spotify / Local / Navidrome (Artists / Albums / Playlists) / Radio / Podcasts / YT Music browsing, live search (including artist chronological discographies and unified Spotify / YouTube / RSS podcast shows & episodes), playlist creation/deletion/sorting/drag-reordering, non-destructive hide/unhide for tracks and playlists, full playlist/album playback context with a clean Queue tab, right-click Watch/Listen on source, shuffle, repeat, and refresh.
 
@@ -68,7 +69,7 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 
 | Key | Type | Default | Description |
 | --- | ---- | ------- | ----------- |
-| `maxTrackWidth` | number (`120`–`520`) | `280` | Maximum horizontal width (in logical pixels) for the scrolling track title. |
+| `maxTrackWidth` | number (`80`–`520`) | `220` | Maximum horizontal width (in logical pixels) for the scrolling track title (always capped to available bar space). |
 | `showBarArt` | boolean | `true` | Show a compact rounded album art thumbnail next to the track title in the horizontal bar. |
 
 ## Updating

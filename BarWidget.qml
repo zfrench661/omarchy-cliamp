@@ -269,19 +269,209 @@ BarWidget {
     }
   }
 
-  readonly property int leftPadding: Commons.Style.space(12)
-  readonly property int rightPadding: Commons.Style.space(8)
   readonly property int verticalPadding: Commons.Style.space(6)
   readonly property var hostWindow: root.QsWindow ? root.QsWindow.window : null
-  readonly property real configuredMaxTrack: Commons.Style.space(Math.max(120, Math.min(520, Number(root.setting("maxTrackWidth", 280)))))
+  readonly property real barWindowWidth: (hostWindow && hostWindow.width > 0) ? hostWindow.width : 1920
+  readonly property real configuredMaxTrack: Commons.Style.space(Math.max(80, Math.min(520, Number(root.setting("maxTrackWidth", 220)))))
+
+  // Dynamically measured free horizontal budget between this widget's siblings and neighboring bar sections
+  property real measuredAvailWidth: 0
+  readonly property real fallbackWidgetBudget: {
+    var w = root.barWindowWidth
+    // Standalone preview windows (e.g. omarchy agent look) use narrow test strips, not a full monitor bar
+    if (w < 800) return root.configuredMaxTrack + Commons.Style.space(220)
+    var ratio = w <= 1366 ? 0.24 : (w <= 1600 ? 0.27 : 0.30)
+    return Math.max(Commons.Style.space(150), Math.floor(w * ratio))
+  }
+  readonly property real maxWidgetBudget: {
+    var cap = root.fallbackWidgetBudget
+    if (root.barWindowWidth >= 800 && root.measuredAvailWidth > 0) {
+      return Math.max(Commons.Style.space(104), Math.min(root.measuredAvailWidth, Math.floor(root.barWindowWidth * 0.48)))
+    }
+    return cap
+  }
+  readonly property bool compactBar: root.maxWidgetBudget < Commons.Style.space(260)
+  readonly property int leftPadding: Commons.Style.space(compactBar ? 6 : 10)
+  readonly property int rightPadding: Commons.Style.space(compactBar ? 6 : 8)
+  readonly property int rowSpacing: Commons.Style.space(compactBar ? 6 : 9)
+  readonly property int visCols: {
+    var base = Math.max(8, Math.min(22, root.count || 22))
+    if (root.maxWidgetBudget < Commons.Style.space(210)) return Math.min(base, 10)
+    if (root.maxWidgetBudget < Commons.Style.space(300)) return Math.min(base, 16)
+    return base
+  }
+  readonly property int visColPitch: root.compactBar ? 3 : Math.max(3, Math.round(Commons.Style.space(4)))
+  readonly property bool allowBarArt: root.showBarArt && barArt.ready && root.maxWidgetBudget >= Commons.Style.space(185)
+  readonly property real fixedChromeWidth: {
+    var visW = root.visCols * root.visColPitch
+    var artW = root.allowBarArt ? barArtSlot.artSize : 0
+    var gaps = root.allowBarArt ? 4 : 3
+    return root.leftPadding + root.rightPadding + visW + 1 + transportRow.implicitWidth + artW + gaps * root.rowSpacing
+  }
   readonly property real maxTrackWidth: {
-    var win = root.hostWindow
-    var barW = (win && win.width > 0) ? win.width : 1920
-    var viewportCap = Math.max(Commons.Style.space(140), Math.floor(barW * 0.26))
-    return Math.min(configuredMaxTrack, viewportCap)
+    var remaining = Math.floor(root.maxWidgetBudget - root.fixedChromeWidth)
+    if (remaining < Commons.Style.space(44)) return 0
+    return Math.min(root.configuredMaxTrack, remaining)
   }
 
-  implicitWidth: root.vertical ? root.barSize : (contentRow.implicitWidth + leftPadding + rightPadding)
+  function detectBarSection() {
+    var cfg = root.bar && root.bar.layoutConfig ? root.bar.layoutConfig : null
+    if (cfg) {
+      var names = ["left", "centerBegin", "center", "centerEnd", "right"]
+      for (var i = 0; i < names.length; i++) {
+        var arr = cfg[names[i]]
+        if (!Array.isArray(arr)) continue
+        for (var j = 0; j < arr.length; j++) {
+          var item = arr[j]
+          var id = (typeof item === "string") ? item : (item && item.id ? String(item.id) : "")
+          if (id === root.moduleName) return names[i]
+        }
+      }
+    }
+    if (root.fixedEdge === "start") return "left"
+    if (root.fixedEdge === "end") return "right"
+    return "center"
+  }
+
+  function collectSectionBounds(node, container, barW, depth, out) {
+    if (!node || depth > 3 || !node.visible) return
+    var kids = node.children
+    if (!kids || kids.length === 0) return
+    for (var i = 0; i < kids.length; i++) {
+      var ch = kids[i]
+      if (!ch || !ch.visible || ch.width <= 1) continue
+      // Skip full-bar wrappers and recurse into them to find actual section boxes
+      if (ch.width >= barW - 32) {
+        collectSectionBounds(ch, container, barW, depth + 1, out)
+      } else {
+        var pt = ch.mapToItem(container, 0, 0)
+        if (pt && !isNaN(pt.x)) {
+          var x1 = pt.x
+          var x2 = pt.x + ch.width
+          if (x1 < out.minX) out.minX = x1
+          if (x2 > out.maxX) out.maxX = x2
+          out.found = true
+        }
+      }
+    }
+  }
+
+  function recomputeAvailableWidth() {
+    if (root.vertical || !root.visible) return
+    var win = root.hostWindow
+    var barW = (win && win.width > 0) ? win.width : 0
+    if (barW < 800) return
+
+    // Walk up the scene graph to find the horizontal bar container holding Left / Center / Right sections
+    var barContainer = null
+    var anc = root.parent
+    var hops = 0
+    while (anc && hops < 12) {
+      if (anc.width >= barW - 8 && anc.children && anc.children.length >= 2) {
+        // Confirm it has at least one narrow section child (LeftModules / RightModules / CenterSections)
+        var hasSection = false
+        for (var k = 0; k < anc.children.length; k++) {
+          var s = anc.children[k]
+          if (s && s.visible && s.width > 1 && s.width < barW - 32) {
+            hasSection = true
+            break
+          }
+        }
+        if (hasSection) {
+          barContainer = anc
+          break
+        }
+      }
+      anc = anc.parent
+      hops++
+    }
+    if (!barContainer) return
+
+    var leftBox = null
+    var rightBox = null
+    var centerBounds = { found: false, minX: barW, maxX: 0 }
+    var kids = barContainer.children
+    for (var i = 0; i < kids.length; i++) {
+      var c = kids[i]
+      if (!c || !c.visible || c.width <= 1) continue
+      if (c.width >= barW - 32) {
+        collectSectionBounds(c, barContainer, barW, 0, centerBounds)
+      } else {
+        var pt = c.mapToItem(barContainer, 0, 0)
+        if (!pt || isNaN(pt.x)) continue
+        var cLeft = pt.x
+        var cRight = pt.x + c.width
+        if (cLeft <= Commons.Style.space(28) && (!leftBox || cLeft < leftBox.left)) {
+          leftBox = { left: cLeft, right: cRight, width: c.width }
+        } else if (cRight >= barW - Commons.Style.space(28) && (!rightBox || cRight > rightBox.right)) {
+          rightBox = { left: cLeft, right: cRight, width: c.width }
+        } else {
+          // Beside-right CenterSections or standalone center group
+          if (cLeft < centerBounds.minX) centerBounds.minX = cLeft
+          if (cRight > centerBounds.maxX) centerBounds.maxX = cRight
+          centerBounds.found = true
+        }
+      }
+    }
+
+    var sec = root.detectBarSection()
+    var gap = Commons.Style.space(12)
+    var myCurW = Math.max(0, root.width)
+    var avail = 0
+
+    if (sec === "left") {
+      var leftStart = leftBox ? leftBox.left : Commons.Style.space(8)
+      var otherLeft = leftBox ? Math.max(0, leftBox.width - myCurW) : 0
+      var rightBarrier = centerBounds.found
+        ? (centerBounds.minX - gap)
+        : (rightBox ? (rightBox.left - gap) : (barW - Commons.Style.space(8)))
+      avail = rightBarrier - leftStart - otherLeft
+    } else if (sec === "right") {
+      var rightEnd = rightBox ? rightBox.right : (barW - Commons.Style.space(8))
+      var otherRight = rightBox ? Math.max(0, rightBox.width - myCurW) : 0
+      var leftBarrier = centerBounds.found
+        ? (centerBounds.maxX + gap)
+        : (leftBox ? (leftBox.right + gap) : Commons.Style.space(8))
+      avail = rightEnd - leftBarrier - otherRight
+    } else {
+      var lEdge = leftBox ? (leftBox.right + gap) : Commons.Style.space(8)
+      var rEdge = rightBox ? (rightBox.left - gap) : (barW - Commons.Style.space(8))
+      var span = Math.max(0, rEdge - lEdge)
+      if (sec === "center") {
+        var halfRoom = Math.max(0, Math.min(barW / 2 - lEdge, rEdge - barW / 2))
+        span = Math.min(span, halfRoom * 2)
+      }
+      var otherCenter = centerBounds.found ? Math.max(0, (centerBounds.maxX - centerBounds.minX) - myCurW) : 0
+      avail = span - otherCenter
+    }
+
+    var clamped = Math.max(Commons.Style.space(104), Math.floor(avail))
+    if (root.measuredAvailWidth <= 0 || Math.abs(clamped - root.measuredAvailWidth) >= 4) {
+      root.measuredAvailWidth = clamped
+    }
+  }
+
+  onBarWindowWidthChanged: Qt.callLater(recomputeAvailableWidth)
+  onVisibleChanged: if (visible) Qt.callLater(recomputeAvailableWidth)
+  onFixedEdgeChanged: Qt.callLater(recomputeAvailableWidth)
+
+  Connections {
+    target: root.bar
+    ignoreUnknownSignals: true
+    function onLayoutConfigChanged() { Qt.callLater(root.recomputeAvailableWidth) }
+  }
+
+  Timer {
+    id: layoutFitTimer
+    interval: 1000
+    repeat: true
+    running: root.barVisibleOnScreen && !root.vertical
+    triggeredOnStart: true
+    onTriggered: root.recomputeAvailableWidth()
+  }
+
+  clip: true
+  implicitWidth: root.vertical ? root.barSize : Math.min(root.maxWidgetBudget, contentRow.implicitWidth + leftPadding + rightPadding)
   implicitHeight: root.vertical ? (verticalCol.implicitHeight + verticalPadding * 2) : root.barSize
 
   // Horizontal bar layout
@@ -290,16 +480,16 @@ BarWidget {
     visible: !root.vertical
     x: {
       if (root.fixedEdge === "end") return Math.max(0, root.width - implicitWidth - root.rightPadding)
-      if (root.fixedEdge === "center") return Math.round((root.width - implicitWidth) / 2)
+      if (root.fixedEdge === "center") return Math.max(0, Math.round((root.width - implicitWidth) / 2))
       return root.leftPadding
     }
     anchors.verticalCenter: parent.verticalCenter
-    spacing: Commons.Style.space(10)
+    spacing: root.rowSpacing
 
-    // Cliamp live audio visualizer (supports all Cliamp presets; scroll or middle-click to cycle)
+    // Cliamp live audio visualizer (scales columns smoothly to fit any bar width)
     Canvas {
       id: rainCanvas
-      width: root.count * Math.max(3, Math.round(Commons.Style.space(4)))
+      width: root.visCols * root.visColPitch
       height: Math.max(Commons.Style.space(16), root.barSize - Commons.Style.space(6))
       anchors.verticalCenter: parent.verticalCenter
       antialiasing: true
@@ -327,7 +517,7 @@ BarWidget {
         onExited: if (root.bar) root.bar.hideTooltip(root)
       }
 
-      onPaint: root.paintVisualizer(getContext("2d"), width, height, root.count, 7)
+      onPaint: root.paintVisualizer(getContext("2d"), width, height, root.visCols, 7)
     }
 
     // Subtle divider between Rain EQ and transport controls
@@ -342,7 +532,7 @@ BarWidget {
     Row {
       id: transportRow
       anchors.verticalCenter: parent.verticalCenter
-      spacing: Commons.Style.space(8)
+      spacing: Commons.Style.space(root.compactBar ? 5 : 7)
       LayoutMirroring.enabled: false
       LayoutMirroring.childrenInherit: true
 
@@ -448,12 +638,12 @@ BarWidget {
       }
     }
 
-    // Compact rounded album art thumbnail in the bar (hidden cleanly when unavailable or disabled)
+    // Compact rounded album art thumbnail in the bar (hidden cleanly when unavailable, disabled, or bar is ultra-tight)
     Item {
       id: barArtSlot
       readonly property int artSize: Math.max(Commons.Style.space(16), root.barSize - Commons.Style.space(6))
-      visible: root.showBarArt && barArt.ready
-      width: artSize
+      visible: root.allowBarArt
+      width: visible ? artSize : 0
       height: artSize
       anchors.verticalCenter: parent.verticalCenter
 
@@ -486,19 +676,29 @@ BarWidget {
       }
     }
 
-    // Clickable Now Playing track title + artist (opens Cliamp switcher popup)
+    // Clickable Now Playing track title + artist (scales to available bar space; scrolls while playing, elides cleanly when paused)
     Item {
       id: scrollClip
-      visible: true
-      width: Math.min(root.maxTrackWidth, trackLabel.implicitWidth)
-      height: trackLabel.implicitHeight
+      visible: root.maxTrackWidth >= Commons.Style.space(44)
+      width: visible ? Math.min(root.maxTrackWidth, trackMeasure.implicitWidth) : 0
+      height: trackMeasure.implicitHeight
       clip: true
       anchors.verticalCenter: parent.verticalCenter
+
+      // Hidden unclipped metric so scrollClip.width & marquee know the true text width
+      Text {
+        id: trackMeasure
+        visible: false
+        textFormat: Text.PlainText
+        text: (root.hasMedia && root.displayTrack !== "") ? root.displayTrack : strings.t("app.name")
+        font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.body
+      }
 
       Text {
         id: trackLabel
         textFormat: Text.PlainText
-        text: (root.hasMedia && root.displayTrack !== "") ? root.displayTrack : strings.t("app.name")
+        text: trackMeasure.text
         color: trackHover.containsMouse || root.popupOpen
           ? Commons.Color.accent
           : (root.hasMedia
@@ -508,20 +708,24 @@ BarWidget {
         font.pixelSize: Commons.Style.font.body
         anchors.verticalCenter: parent.verticalCenter
 
-        property bool needsScroll: implicitWidth > scrollClip.width
+        readonly property bool needsScroll: trackMeasure.implicitWidth > scrollClip.width + 1
+        readonly property bool marqueeActive: needsScroll
+          && root.isPlaying
+          && root.barVisibleOnScreen
+          && !root.popupOpen
+          && !root.vertical
+          && !Commons.Style.reduceMotion
+
+        width: marqueeActive ? trackMeasure.implicitWidth : scrollClip.width
+        elide: marqueeActive ? Text.ElideNone : Text.ElideRight
 
         NumberAnimation on x {
-          running: trackLabel.needsScroll
-            && root.isPlaying
-            && root.barVisibleOnScreen
-            && !root.popupOpen
-            && !root.vertical
-            && !Commons.Style.reduceMotion
+          running: trackLabel.marqueeActive
           onRunningChanged: if (!running) trackLabel.x = 0
           loops: Animation.Infinite
-          duration: Commons.Style.duration(Math.max(6000, (scrollClip.width + trackLabel.implicitWidth) * 20))
+          duration: Commons.Style.duration(Math.max(6000, (scrollClip.width + trackMeasure.implicitWidth) * 20))
           from: scrollClip.width
-          to: -trackLabel.implicitWidth
+          to: -trackMeasure.implicitWidth
           easing.type: Easing.Linear
         }
       }
