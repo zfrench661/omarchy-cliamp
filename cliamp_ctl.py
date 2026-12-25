@@ -15,8 +15,32 @@ if not os.path.isfile(CLIAMP_BIN):
     CLIAMP_BIN = "cliamp"
 SOCK_PATH = os.path.join(HOME, ".config", "cliamp", "cliamp.sock")
 CACHE_DIR = os.path.join(HOME, ".cache", "omarchy", "cliamp-popup")
+STATE_DIR = os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"),
+    "omarchy",
+)
+SOURCES_FILE = os.path.join(STATE_DIR, "cliamp-sources.json")
 
-VALID_PROVIDERS = {"local", "navidrome", "spotify", "cliamp", "ytmusic", "radio", "podcast"}
+PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+DEFAULT_SOURCE_ORDER = ["spotify", "local", "navidrome", "cliamp", "ytmusic"]
+FALLBACK_PROVIDERS = [
+    {"id": "spotify", "name": "Spotify", "artists": False, "albums": False},
+    {"id": "local", "name": "Local", "artists": False, "albums": False},
+    {"id": "navidrome", "name": "Navidrome", "artists": True, "albums": True},
+    {"id": "cliamp", "name": "Cliamp Radio", "artists": False, "albums": False},
+    {"id": "ytmusic", "name": "YT Music", "artists": False, "albums": False},
+]
+FRIENDLY_LABELS = {
+    "spotify": "Spotify",
+    "local": "Local",
+    "navidrome": "Navidrome",
+    "cliamp": "Cliamp Radio",
+    "radio": "Radio",
+    "podcast": "Podcasts",
+    "ytmusic": "YT Music",
+    "yt": "YouTube (All)",
+    "youtube": "YouTube",
+}
 CACHE_TTL = {
     "local": 0,
     "navidrome": 60,
@@ -25,6 +49,78 @@ CACHE_TTL = {
     "ytmusic": 180,
 }
 MAX_ITEMS = 500
+
+
+def validate_provider(provider):
+    p = str(provider or "").strip().lower()
+    if not PROVIDER_RE.match(p):
+        raise RuntimeError(f"Unsupported provider: {provider}")
+    return p
+
+
+def fetch_available_providers():
+    try:
+        res = remote_call("provider.list", {}, timeout=4)
+        raw = res.get("items") or []
+    except Exception:
+        return list(FALLBACK_PROVIDERS)
+
+    out = []
+    seen = set()
+    for item in raw[:64]:
+        if not isinstance(item, dict):
+            continue
+        pid = str(item.get("key") or item.get("id") or "").strip().lower()
+        if not pid or pid in seen or not PROVIDER_RE.match(pid):
+            continue
+        seen.add(pid)
+        raw_name = clean(item.get("name") or pid, 40)
+        label = FRIENDLY_LABELS.get(pid, raw_name or pid)
+        out.append({
+            "id": pid,
+            "name": label,
+            "artists": bool(item.get("artists", False)),
+            "albums": bool(item.get("albums", False)),
+        })
+    return out if out else list(FALLBACK_PROVIDERS)
+
+
+def default_sources_for(available):
+    avail_ids = [p["id"] for p in available]
+    avail_set = set(avail_ids)
+    chosen = [pid for pid in DEFAULT_SOURCE_ORDER if pid in avail_set]
+    if chosen:
+        return chosen
+    return avail_ids[:5]
+
+
+def load_enabled_sources(available):
+    avail_set = {p["id"] for p in available}
+    if os.path.isfile(SOURCES_FILE):
+        try:
+            with open(SOURCES_FILE, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            raw = data.get("sources") if isinstance(data, dict) else data
+            if isinstance(raw, list):
+                cleaned = []
+                seen = set()
+                for entry in raw[:64]:
+                    pid = str(entry or "").strip().lower()
+                    if pid in avail_set and pid not in seen:
+                        cleaned.append(pid)
+                        seen.add(pid)
+                return cleaned
+        except (OSError, ValueError):
+            pass
+    return default_sources_for(available)
+
+
+def save_enabled_sources(sources):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = SOURCES_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"sources": sources}, fh, indent=2)
+    os.replace(tmp, SOURCES_FILE)
 
 
 def clean(text, limit=110):
@@ -142,6 +238,9 @@ def build_snapshot():
         title = queue[idx]["title"]
         artist = queue[idx]["artist"]
 
+    available_providers = fetch_available_providers()
+    enabled_sources = load_enabled_sources(available_providers)
+
     return {
         "ok": True,
         "state": clean(player.get("state") or "stopped", 20).lower(),
@@ -153,6 +252,8 @@ def build_snapshot():
         "position": int(float(player.get("position") or 0)),
         "duration": int(float(player.get("duration") or track_obj.get("duration") or 0)),
         "queue": queue,
+        "availableProviders": available_providers,
+        "enabledSources": enabled_sources,
     }
 
 
@@ -187,8 +288,7 @@ def save_cache(name, ttl, payload):
 
 
 def fetch_playlists(provider, refresh=False):
-    if provider not in VALID_PROVIDERS:
-        raise RuntimeError(f"Unsupported provider: {provider}")
+    provider = validate_provider(provider)
     ttl = CACHE_TTL.get(provider, 60)
     cached = load_cache(f"playlists-{provider}", ttl, refresh)
     if cached is not None:
@@ -218,8 +318,7 @@ def fetch_playlists(provider, refresh=False):
 
 
 def fetch_artists(provider, refresh=False):
-    if provider not in VALID_PROVIDERS:
-        raise RuntimeError(f"Unsupported provider: {provider}")
+    provider = validate_provider(provider)
     ttl = CACHE_TTL.get(provider, 60)
     cached = load_cache(f"artists-{provider}", ttl, refresh)
     if cached is not None:
@@ -248,8 +347,7 @@ def fetch_artists(provider, refresh=False):
 
 
 def fetch_albums(provider, refresh=False):
-    if provider not in VALID_PROVIDERS:
-        raise RuntimeError(f"Unsupported provider: {provider}")
+    provider = validate_provider(provider)
     ttl = CACHE_TTL.get(provider, 60)
     cached = load_cache(f"albums-{provider}", ttl, refresh)
     if cached is not None:
@@ -267,8 +365,7 @@ def fetch_albums(provider, refresh=False):
 
 
 def fetch_artist_albums(provider, artist_id):
-    if provider not in VALID_PROVIDERS:
-        raise RuntimeError(f"Unsupported provider: {provider}")
+    provider = validate_provider(provider)
     ensure_running()
     res = remote_call(
         "provider.artist_albums",
@@ -284,8 +381,7 @@ def fetch_artist_albums(provider, artist_id):
 
 
 def fetch_tracks(provider, playlist_id):
-    if provider not in VALID_PROVIDERS:
-        raise RuntimeError(f"Unsupported provider: {provider}")
+    provider = validate_provider(provider)
     ensure_running()
     res = remote_call(
         "provider.tracks",
@@ -301,8 +397,7 @@ def fetch_tracks(provider, playlist_id):
 
 
 def fetch_album_tracks(provider, album_id):
-    if provider not in VALID_PROVIDERS:
-        raise RuntimeError(f"Unsupported provider: {provider}")
+    provider = validate_provider(provider)
     ensure_running()
     res = remote_call(
         "provider.album_tracks",
@@ -315,6 +410,61 @@ def fetch_album_tracks(provider, album_id):
         "album": str(album_id)[:200],
         "tracks": normalize_tracks(res.get("items") or res.get("tracks")),
     }
+
+
+def strip_track_index(track):
+    return {k: v for k, v in track.items() if k != "index"}
+
+
+def fetch_raw_track(method, params, track_index):
+    ensure_running()
+    idx = int(track_index)
+    if idx < 0:
+        raise RuntimeError("Invalid track index")
+    paged = dict(params, offset=idx, limit=1)
+    res = remote_call(method, paged, timeout=15)
+    items = res.get("items") or res.get("tracks") or []
+    for t in items:
+        if isinstance(t, dict) and t.get("index") == idx:
+            return t
+    if len(items) == 1 and isinstance(items[0], dict):
+        return items[0]
+
+    # Fallback if a provider ignores offset
+    full = dict(params, limit=MAX_ITEMS)
+    res_full = remote_call(method, full, timeout=15)
+    all_items = res_full.get("items") or res_full.get("tracks") or []
+    for t in all_items:
+        if isinstance(t, dict) and t.get("index") == idx:
+            return t
+    if 0 <= idx < len(all_items) and isinstance(all_items[idx], dict):
+        return all_items[idx]
+    raise RuntimeError("Track not found")
+
+
+def enqueue_single_track(provider, method, params, track_index, play_next=False):
+    provider = validate_provider(provider)
+    raw = fetch_raw_track(method, params, track_index)
+    add_params = {"tracks": [strip_track_index(raw)]}
+    if play_next:
+        add_params["next"] = True
+    remote_call("queue.add", add_params, timeout=12)
+    snap = build_snapshot()
+    snap["addedTitle"] = clean(raw.get("title") or raw.get("name") or "", 90)
+    return snap
+
+
+def enqueue_collection(provider, method, params):
+    provider = validate_provider(provider)
+    ensure_running()
+    res = remote_call(method, dict(params, limit=200), timeout=15)
+    raw_items = [strip_track_index(t) for t in (res.get("items") or res.get("tracks") or [])[:200] if isinstance(t, dict)]
+    if not raw_items:
+        raise RuntimeError("No tracks to add")
+    remote_call("queue.add", {"tracks": raw_items}, timeout=15)
+    snap = build_snapshot()
+    snap["addedCount"] = len(raw_items)
+    return snap
 
 
 def load_and_play(params):
@@ -368,6 +518,88 @@ def main():
                 raise RuntimeError("usage: play-queue <index>")
             ensure_running()
             remote_call("queue.play", {"index": int(args[1])}, timeout=8)
+            out = build_snapshot()
+        elif cmd == "play-next-queue":
+            if len(args) < 2:
+                raise RuntimeError("usage: play-next-queue <index>")
+            ensure_running()
+            remote_call("playnext.add", {"index": int(args[1])}, timeout=8)
+            out = build_snapshot()
+        elif cmd == "remove-queue":
+            if len(args) < 2:
+                raise RuntimeError("usage: remove-queue <index>")
+            ensure_running()
+            remote_call("queue.remove", {"index": int(args[1])}, timeout=8)
+            out = build_snapshot()
+        elif cmd == "clear-queue":
+            ensure_running()
+            remote_call("queue.clear", {}, timeout=8)
+            out = build_snapshot()
+        elif cmd == "enqueue-playlist-track":
+            if len(args) < 4:
+                raise RuntimeError("usage: enqueue-playlist-track <provider> <playlist_id> <index> [--next]")
+            out = enqueue_single_track(
+                args[1],
+                "provider.tracks",
+                {"provider": validate_provider(args[1]), "playlist": str(args[2])},
+                int(args[3]),
+                play_next=("--next" in args[4:]),
+            )
+        elif cmd == "enqueue-album-track":
+            if len(args) < 4:
+                raise RuntimeError("usage: enqueue-album-track <provider> <album_id> <index> [--next]")
+            out = enqueue_single_track(
+                args[1],
+                "provider.album_tracks",
+                {"provider": validate_provider(args[1]), "album": str(args[2])},
+                int(args[3]),
+                play_next=("--next" in args[4:]),
+            )
+        elif cmd == "enqueue-playlist":
+            if len(args) < 3:
+                raise RuntimeError("usage: enqueue-playlist <provider> <playlist_id>")
+            out = enqueue_collection(
+                args[1],
+                "provider.tracks",
+                {"provider": validate_provider(args[1]), "playlist": str(args[2])},
+            )
+        elif cmd == "enqueue-album":
+            if len(args) < 3:
+                raise RuntimeError("usage: enqueue-album <provider> <album_id>")
+            out = enqueue_collection(
+                args[1],
+                "provider.album_tracks",
+                {"provider": validate_provider(args[1]), "album": str(args[2])},
+            )
+        elif cmd == "add-source":
+            if len(args) < 2:
+                raise RuntimeError("usage: add-source <provider>")
+            pid = validate_provider(args[1])
+            ensure_running()
+            avail = fetch_available_providers()
+            avail_set = {p["id"] for p in avail}
+            if pid not in avail_set:
+                raise RuntimeError(f"Source not available: {pid}")
+            cur = load_enabled_sources(avail)
+            if pid not in cur:
+                cur.append(pid)
+                save_enabled_sources(cur)
+            out = build_snapshot()
+            out["sourceId"] = pid
+        elif cmd == "remove-source":
+            if len(args) < 2:
+                raise RuntimeError("usage: remove-source <provider>")
+            pid = validate_provider(args[1])
+            ensure_running()
+            avail = fetch_available_providers()
+            cur = [s for s in load_enabled_sources(avail) if s != pid]
+            save_enabled_sources(cur)
+            out = build_snapshot()
+            out["sourceId"] = pid
+        elif cmd == "reset-sources":
+            ensure_running()
+            avail = fetch_available_providers()
+            save_enabled_sources(default_sources_for(avail))
             out = build_snapshot()
         elif cmd == "play-playlist":
             if len(args) < 3:

@@ -42,8 +42,11 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 - **Right-click** the visualizer or track label: open or focus the Cliamp TUI window.
 - **Mouse wheel** on the track label (or vertical bar play button): previous / next track.
 - **Inside the popup**:
-  - Scroll the provider tabs left/right with the mouse wheel, trackpad swipe, click-and-drag, or `<` / `>` arrow buttons.
-  - Click a playlist, artist, or album to drill into its tracks, or click its play icon to start immediately.
+  - Scroll the source tabs left/right with the mouse wheel, trackpad swipe, click-and-drag, or `<` / `>` arrow buttons.
+  - **Right-click** any source tab (or the source bar) to open a menu to **remove** a source, **add** any provider available in `cliamp` (e.g. Radio, Podcasts, YouTube, Navidrome, Spotify, Local), or **reset** defaults.
+  - **Left-click** a playlist, artist, or album to drill into its tracks, or click its play icon to start immediately.
+  - **Right-click** any song in the **Queue** tab for a context menu (**Play now**, **Play next**, **Remove from queue**, **Clear queue**).
+  - **Right-click** any song (or playlist/album) in a provider list for a context menu (**Play now**, **Play next**, **Add to queue** / **Add all to queue**).
 - **Toggle via IPC**:
   ```bash
   omarchy-shell -q shell toggle io.github.zfrench661.cliamp
