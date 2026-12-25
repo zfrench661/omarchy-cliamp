@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -97,30 +98,384 @@ def validate_provider(provider):
     return p
 
 
+def read_cliamp_config_dict():
+    if not os.path.isfile(CLIAMP_CONFIG_FILE):
+        return {}
+    try:
+        with open(CLIAMP_CONFIG_FILE, "rb") as fh:
+            data = tomllib.load(fh)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def detect_installed_browsers():
+    candidates = [
+        ("brave", "Brave", ("brave", "brave-browser"), True),
+        ("chromium", "Chromium", ("chromium", "chromium-browser"), True),
+        ("chrome", "Chrome", ("google-chrome-stable", "google-chrome"), True),
+        ("firefox", "Firefox", ("firefox",), False),
+        ("vivaldi", "Vivaldi", ("vivaldi-stable", "vivaldi"), True),
+        ("zen", "Zen", ("zen-browser", "zen"), False),
+        ("librewolf", "LibreWolf", ("librewolf",), False),
+        ("edge", "Edge", ("microsoft-edge-stable", "microsoft-edge"), True),
+    ]
+    has_keyring = bool(shutil.which("gnome-keyring-daemon"))
+    default_hint = ""
+    try:
+        default_hint = subprocess.check_output(
+            ["xdg-settings", "get", "default-web-browser"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        ).strip().lower()
+    except Exception:
+        pass
+    if "omarchy-browser" in default_hint:
+        # Resolve actual browser behind omarchy-launch-browser if configured
+        for env_key in ("BROWSER",):
+            if os.environ.get(env_key):
+                default_hint += " " + os.environ[env_key].lower()
+
+    found = []
+    for bid, label, bins, is_chromium in candidates:
+        if any(shutil.which(b) for b in bins):
+            cookies_val = f"{bid}+gnomekeyring" if (is_chromium and has_keyring) else bid
+            found.append({
+                "id": bid,
+                "label": label,
+                "cookiesFrom": cookies_val,
+                "isDefault": bid in default_hint,
+            })
+    if found and not any(b["isDefault"] for b in found):
+        found[0]["isDefault"] = True
+    found.sort(key=lambda b: (0 if b["isDefault"] else 1, b["label"]))
+    return found
+
+
+def is_ytmusic_plugin_installed(live_ids=None):
+    if live_ids and "ytmusic" in live_ids:
+        return True
+    pdir = os.path.join(HOME, ".config", "cliamp", "plugins")
+    try:
+        if os.path.isdir(pdir):
+            for name in os.listdir(pdir):
+                if "ytmusic" in name.lower():
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def build_service_status(live_ids=None):
+    live_set = set(live_ids or [])
+    cfg = read_cliamp_config_dict()
+
+    # Spotify status
+    sp = cfg.get("spotify") if isinstance(cfg.get("spotify"), dict) else {}
+    sp_enabled = bool(sp.get("enabled", False))
+    sp_has_auth = os.path.isfile(SPOTIFY_CREDS_FILE) or bool(sp.get("soloist_api_key"))
+    sp_connected = ("spotify" in live_set) and (sp_has_auth or sp_enabled)
+    sp_backend = clean(sp.get("backend") or "", 24).capitalize()
+    sp_bitrate = sp.get("bitrate")
+    if sp_connected:
+        parts = [p for p in [sp_backend, f"{sp_bitrate} kbps" if sp_bitrate else ""] if p]
+        sp_detail = " · ".join(parts) if parts else "Connected"
+    else:
+        sp_detail = "Not connected"
+
+    # YouTube Music status
+    yt = cfg.get("ytmusic") if isinstance(cfg.get("ytmusic"), dict) else {}
+    yt_plugin = is_ytmusic_plugin_installed(live_set)
+    yt_cookies = str(yt.get("cookies_from") or "").strip()
+    yt_browser = yt_cookies.split("+")[0].strip().capitalize() if yt_cookies else ""
+    yt_oauth = bool(yt.get("client_id"))
+    yt_connected = ("ytmusic" in live_set) and bool(yt.get("enabled", True)) and (bool(yt_cookies) or yt_oauth)
+    if yt_connected:
+        yt_detail = f"{yt_browser} cookies" if yt_browser else "Google OAuth"
+    elif not yt_plugin:
+        yt_detail = "Plugin not installed"
+    else:
+        yt_detail = "Not signed in"
+
+    # Navidrome status
+    nav_cfg = load_navidrome_config()
+    if nav_cfg:
+        nav_url, nav_user, _ = nav_cfg
+        host = urllib.parse.urlparse(nav_url).netloc or nav_url
+        nav_connected = True
+        nav_detail = f"{nav_user}@{host}"
+    else:
+        nav_url, nav_user = "", ""
+        nav_connected = False
+        nav_detail = "Not connected"
+
+    return {
+        "spotify": {
+            "connected": sp_connected,
+            "detail": sp_detail,
+        },
+        "ytmusic": {
+            "connected": yt_connected,
+            "pluginInstalled": yt_plugin,
+            "cookiesFrom": yt_cookies,
+            "browser": yt_browser,
+            "detail": yt_detail,
+        },
+        "navidrome": {
+            "connected": nav_connected,
+            "url": nav_url,
+            "user": nav_user,
+            "detail": nav_detail,
+        },
+    }
+
+
+def toml_format_value(val):
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    if isinstance(val, int):
+        return str(val)
+    return json.dumps(str(val))
+
+
+def upsert_toml_section(path, section, updates):
+    """Safely update or append [section] keys in a TOML file without disturbing other sections or comments."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    lines = []
+    if os.path.isfile(path):
+        with open(path, "r", encoding="utf-8") as fh:
+            lines = fh.readlines()
+
+    header_re = re.compile(r"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$")
+    sec_start = -1
+    sec_end = len(lines)
+    for i, line in enumerate(lines):
+        m = header_re.match(line)
+        if m:
+            if sec_start != -1:
+                sec_end = i
+                break
+            if m.group(1).strip() == section:
+                sec_start = i
+
+    remaining = dict(updates)
+    if sec_start == -1:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        if lines and lines[-1].strip() != "":
+            lines.append("\n")
+        lines.append(f"[{section}]\n")
+        for k, v in remaining.items():
+            lines.append(f"{k} = {toml_format_value(v)}\n")
+    else:
+        new_sec = [lines[sec_start]]
+        for line in lines[sec_start + 1:sec_end]:
+            replaced = False
+            for k in list(remaining.keys()):
+                if re.match(rf"^\s*{re.escape(k)}\s*=", line):
+                    new_sec.append(f"{k} = {toml_format_value(remaining.pop(k))}\n")
+                    replaced = True
+                    break
+            if not replaced:
+                new_sec.append(line)
+        # Insert any missing keys right before trailing blank lines of the section
+        insert_at = len(new_sec)
+        while insert_at > 1 and new_sec[insert_at - 1].strip() == "":
+            insert_at -= 1
+        extra = [f"{k} = {toml_format_value(v)}\n" for k, v in remaining.items()]
+        new_sec[insert_at:insert_at] = extra
+        lines[sec_start:sec_end] = new_sec
+
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.writelines(lines)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def clear_provider_caches(provider):
+    for prefix in ("playlists", "artists", "albums"):
+        cpath = os.path.join(CACHE_DIR, f"{prefix}-{provider}.json")
+        try:
+            if os.path.isfile(cpath):
+                os.remove(cpath)
+        except OSError:
+            pass
+
+
+def restart_cliamp_daemon():
+    try:
+        if os.path.exists(SOCK_PATH):
+            remote_call("app.quit", {}, timeout=3)
+            for _ in range(20):
+                if not os.path.exists(SOCK_PATH):
+                    break
+                time.sleep(0.1)
+    except Exception:
+        pass
+    ensure_running()
+
+
+def connect_ytmusic_browser(cookies_from):
+    cf = str(cookies_from or "").strip().lower()
+    if not re.match(r"^[a-z0-9][a-z0-9_+.-]{1,40}$", cf):
+        raise RuntimeError("Invalid browser cookie source")
+    upsert_toml_section(CLIAMP_CONFIG_FILE, "ytmusic", {
+        "enabled": True,
+        "cookies_from": cf,
+    })
+    clear_provider_caches("ytmusic")
+    restart_cliamp_daemon()
+    snap = build_snapshot()
+    snap["connectedService"] = "ytmusic"
+    return snap
+
+
+def connect_navidrome_account(url, user, password):
+    raw_url = str(url or "").strip().rstrip("/")
+    uname = str(user or "").strip()
+    pwd = str(password or "")
+    parsed = urllib.parse.urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise RuntimeError("Enter a valid server URL (e.g. https://music.example.com)")
+    if not uname:
+        raise RuntimeError("Username cannot be empty")
+    if not pwd:
+        raise RuntimeError("Password cannot be empty")
+
+    # Test credentials live with Subsonic ping.view BEFORE writing config.toml
+    salt = secrets.token_hex(6)
+    token = hashlib.md5((pwd + salt).encode("utf-8")).hexdigest()
+    params = {
+        "u": uname,
+        "t": token,
+        "s": salt,
+        "v": "1.16.1",
+        "c": "cliamp",
+        "f": "json",
+    }
+    ping_url = f"{raw_url}/rest/ping.view?" + urllib.parse.urlencode(params)
+    try:
+        req = urllib.request.Request(ping_url, headers={"User-Agent": "omarchy-cliamp/1.2"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            raw = resp.read(32768).decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        sub = data.get("subsonic-response") if isinstance(data, dict) else None
+        if not isinstance(sub, dict) or sub.get("status") != "ok":
+            err = sub.get("error") if isinstance(sub, dict) and isinstance(sub.get("error"), dict) else {}
+            raise RuntimeError(clean(err.get("message") or "Authentication failed", 120))
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"Could not reach Navidrome server: {clean(exc, 90)}")
+
+    upsert_toml_section(CLIAMP_CONFIG_FILE, "navidrome", {
+        "url": raw_url,
+        "user": uname,
+        "password": pwd,
+    })
+    clear_provider_caches("navidrome")
+    restart_cliamp_daemon()
+    snap = build_snapshot()
+    snap["connectedService"] = "navidrome"
+    return snap
+
+
+def launch_setup_wizard(target):
+    allowed = {
+        "spotify": ("Connect Spotify", [CLIAMP_BIN, "setup", "spotify"]),
+        "spotify-pair": ("Pair Spotify Connect", [CLIAMP_BIN, "spotify", "soloist", "pair"]),
+        "spotify-reset": ("Reset Spotify Login", [CLIAMP_BIN, "spotify", "reset"]),
+        "ytmusic": ("Connect YouTube Music", [CLIAMP_BIN, "setup", "ytmusic"]),
+        "navidrome": ("Connect Navidrome", [CLIAMP_BIN, "setup", "navidrome"]),
+        "setup": ("Cliamp Setup", [CLIAMP_BIN, "setup"]),
+    }
+    t = str(target or "setup").strip().lower()
+    if t not in allowed:
+        raise RuntimeError(f"Unsupported setup target: {target}")
+    title, cmd_argv = allowed[t]
+    # Run setup command interactively, then restart cliamp daemon so changes apply immediately
+    shell_cmd = (
+        '"$@" ; rc=$?; echo ""; '
+        'if [ "$rc" -eq 0 ]; then '
+        'echo "Setup complete! Refreshing Cliamp..."; '
+        f'"{CLIAMP_BIN}" remote call app.quit >/dev/null 2>&1 || true; '
+        'else echo "Setup exited with code $rc."; fi; '
+        'printf "Press Enter to close..."; read -r _'
+    )
+    if shutil.which("omarchy-launch-tui"):
+        launcher = ["omarchy-launch-tui", f"--title={title}", "sh", "-c", shell_cmd, "_"] + cmd_argv
+    elif shutil.which("xdg-terminal-exec"):
+        launcher = ["xdg-terminal-exec", "-e", "sh", "-c", shell_cmd, "_"] + cmd_argv
+    else:
+        raise RuntimeError("No terminal launcher found (omarchy-launch-tui / xdg-terminal-exec)")
+    subprocess.Popen(
+        launcher,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return {"ok": True, "launched": t}
+
+
+def open_service_login_page(service):
+    urls = {
+        "ytmusic": "https://music.youtube.com",
+        "spotify": "https://open.spotify.com",
+    }
+    s = str(service or "").strip().lower()
+    if s not in urls:
+        raise RuntimeError(f"Unsupported login page: {service}")
+    subprocess.Popen(
+        ["xdg-open", urls[s]],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return {"ok": True, "opened": urls[s]}
+
+
 def fetch_available_providers():
+    live_ids = set()
+    out = []
+    seen = set()
     try:
         res = remote_call("provider.list", {}, timeout=4)
         raw = res.get("items") or []
+        for item in raw[:64]:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("key") or item.get("id") or "").strip().lower()
+            if not pid or pid in seen or not PROVIDER_RE.match(pid):
+                continue
+            seen.add(pid)
+            live_ids.add(pid)
+            raw_name = clean(item.get("name") or pid, 40)
+            label = FRIENDLY_LABELS.get(pid, raw_name or pid)
+            out.append({
+                "id": pid,
+                "name": label,
+                "artists": bool(item.get("artists", False)),
+                "albums": bool(item.get("albums", False)),
+            })
     except Exception:
-        return list(FALLBACK_PROVIDERS)
+        out = [dict(p) for p in FALLBACK_PROVIDERS]
+        seen = {p["id"] for p in out}
 
-    out = []
-    seen = set()
-    for item in raw[:64]:
-        if not isinstance(item, dict):
-            continue
-        pid = str(item.get("key") or item.get("id") or "").strip().lower()
-        if not pid or pid in seen or not PROVIDER_RE.match(pid):
-            continue
-        seen.add(pid)
-        raw_name = clean(item.get("name") or pid, 40)
-        label = FRIENDLY_LABELS.get(pid, raw_name or pid)
-        out.append({
-            "id": pid,
-            "name": label,
-            "artists": bool(item.get("artists", False)),
-            "albums": bool(item.get("albums", False)),
-        })
+    # Always expose connectable services (Spotify, Navidrome, YT Music) so fresh installs can sign in with 1 click
+    for fallback in FALLBACK_PROVIDERS:
+        if fallback["id"] not in seen:
+            out.append(dict(fallback))
+            seen.add(fallback["id"])
+
+    status_map = build_service_status(live_ids)
+    for p in out:
+        pid = p["id"]
+        if pid in status_map:
+            p["connected"] = bool(status_map[pid].get("connected", False))
+        else:
+            p["connected"] = True
     return out if out else list(FALLBACK_PROVIDERS)
 
 
@@ -1773,6 +2128,9 @@ def build_snapshot():
                 break
 
     available_providers = fetch_available_providers()
+    live_provider_ids = {p["id"] for p in available_providers if p.get("connected", True)}
+    service_status = build_service_status(live_provider_ids)
+    installed_browsers = detect_installed_browsers()
     enabled_sources = load_enabled_sources(available_providers)
     settings_obj = snap.get("settings") if isinstance(snap.get("settings"), dict) else {}
     vis_active, vis_list = fetch_visualizers()
@@ -1813,6 +2171,8 @@ def build_snapshot():
         "queue": visible_queue,
         "availableProviders": available_providers,
         "enabledSources": enabled_sources,
+        "serviceStatus": service_status,
+        "installedBrowsers": installed_browsers,
     }
 
 
@@ -3491,6 +3851,21 @@ def main():
                 raise RuntimeError("usage: hydrate-playlist-art <provider> [limit]")
             lim = int(args[2]) if len(args) >= 3 else 12
             out = hydrate_playlist_art(args[1], lim)
+        elif cmd == "connect-ytmusic":
+            if len(args) < 2:
+                raise RuntimeError("usage: connect-ytmusic <cookies_from>")
+            out = connect_ytmusic_browser(args[1])
+        elif cmd == "connect-navidrome":
+            if len(args) < 4:
+                raise RuntimeError("usage: connect-navidrome <url> <user> <password>")
+            out = connect_navidrome_account(args[1], args[2], args[3])
+        elif cmd == "launch-setup":
+            target = args[1] if len(args) >= 2 else "setup"
+            out = launch_setup_wizard(target)
+        elif cmd == "open-service-login":
+            if len(args) < 2:
+                raise RuntimeError("usage: open-service-login <ytmusic|spotify>")
+            out = open_service_login_page(args[1])
         elif cmd == "set-playlist-sort":
             if len(args) < 3:
                 raise RuntimeError("usage: set-playlist-sort <provider> <default|name_asc|name_desc|custom>")

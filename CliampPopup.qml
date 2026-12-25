@@ -150,6 +150,21 @@ KeyboardPanel {
 
   function openSourceContextMenu(sourceItem, localX, localY, clickedTab) {
     var items = []
+    if (clickedTab && clickedTab.id && popup.isServiceConnectable(clickedTab.id)) {
+      var sid = popup.canonicalServiceId(clickedTab.id)
+      var connected = popup.isServiceConnected(sid)
+      items.push({
+        kind: "action",
+        icon: popup.sourceIcon(sid) || "\u{F0004}",
+        iconColor: popup.sourceBrandColor(sid),
+        label: connected
+          ? popup.tr("menu.manageAccount", "%1 account & setup…").arg(clickedTab.label)
+          : popup.tr("menu.connectService", "Connect %1…").arg(clickedTab.label),
+        danger: false,
+        action: "open-service-setup",
+        payload: { service: sid }
+      })
+    }
     if (clickedTab && clickedTab.id && clickedTab.id !== "queue") {
       items.push({
         kind: "action",
@@ -189,6 +204,14 @@ KeyboardPanel {
     }
 
     items.push({ kind: "separator" })
+    items.push({
+      kind: "action",
+      icon: "\u{F0004}",
+      label: popup.tr("menu.accountsSetup", "Accounts & Services…"),
+      danger: false,
+      action: "open-service-setup",
+      payload: { service: "accounts" }
+    })
     items.push({
       kind: "action",
       icon: "\u{F0450}",
@@ -927,7 +950,98 @@ KeyboardPanel {
       case "reset-sources":
         popup.resetSources()
         break
+      case "open-service-setup":
+        popup.openServiceSetup(String(p.service || "accounts"))
+        break
     }
+  }
+
+  // Service sign-in status & guided setup state
+  property var serviceStatus: ({})
+  property var installedBrowsers: []
+  property string setupPanelMode: ""
+  property bool connectingService: false
+
+  function isServiceConnectable(tab) {
+    var t = String(tab || "")
+    return t === "spotify" || t === "ytmusic" || t === "yt" || t === "youtube" || t === "navidrome"
+  }
+
+  function canonicalServiceId(tab) {
+    var t = String(tab || "")
+    if (t === "yt" || t === "youtube") return "ytmusic"
+    return t
+  }
+
+  function isServiceConnected(tab) {
+    var sid = canonicalServiceId(tab)
+    if (!serviceStatus || !serviceStatus[sid]) return true
+    return !!serviceStatus[sid].connected
+  }
+
+  function serviceDetail(sid) {
+    if (!serviceStatus || !serviceStatus[sid]) return ""
+    return String(serviceStatus[sid].detail || "")
+  }
+
+  function openServiceSetup(mode) {
+    closeContextMenu()
+    clearDrill()
+    clearSearch()
+    cancelCreatePlaylist()
+    errorText = ""
+    setupPanelMode = String(mode || "accounts")
+    if (setupPanelMode === "navidrome") {
+      var navSt = (serviceStatus && serviceStatus.navidrome) ? serviceStatus.navidrome : ({})
+      if (navUrlInput && navUrlInput.text === "" && navSt.url) navUrlInput.text = String(navSt.url)
+      if (navUserInput && navUserInput.text === "" && navSt.user) navUserInput.text = String(navSt.user)
+      if (navPassInput) navPassInput.text = ""
+      Qt.callLater(function() { if (popup.open && navUrlInput) navUrlInput.forceActiveFocus() })
+    }
+  }
+
+  function closeServiceSetup() {
+    setupPanelMode = ""
+    errorText = ""
+  }
+
+  function connectYtMusicBrowser(cookiesFrom, label) {
+    errorText = ""
+    connectingService = true
+    pendingToastTitle = String(label || cookiesFrom)
+    runCtl("action", "connect-ytmusic", ["connect-ytmusic", String(cookiesFrom)])
+  }
+
+  function connectNavidromeAccount(url, user, password) {
+    var u = String(url || "").trim()
+    var un = String(user || "").trim()
+    var pw = String(password || "")
+    if (!u || !un || !pw) {
+      errorText = popup.tr("setup.navFillAll", "Enter server URL, username, and password")
+      return
+    }
+    errorText = ""
+    connectingService = true
+    runCtl("action", "connect-navidrome", ["connect-navidrome", u, un, pw])
+  }
+
+  function launchSetupWizard(target, label) {
+    errorText = ""
+    pendingToastTitle = String(label || target)
+    runCtl("setup-launch", String(target), ["launch-setup", String(target)])
+  }
+
+  function openServiceLoginPage(service) {
+    errorText = ""
+    runCtl("setup-launch", "login:" + String(service), ["open-service-login", String(service)])
+  }
+
+  function refreshServicesAndReload() {
+    errorText = ""
+    playlistsByProvider = ({})
+    navArtists = null
+    navAlbums = null
+    runCtl("snapshot", "refresh-services", ["snapshot"])
   }
 
   // Navidrome sub-tab: "artists" | "albums" | "playlists"
@@ -1022,19 +1136,27 @@ KeyboardPanel {
     }
     return ""
   }
-  readonly property bool inDrillDown: activeTab !== "queue" && drillMode !== ""
-  readonly property bool showNavSubTabs: activeTab === "navidrome" && !inDrillDown
+  readonly property string activeSetupService: {
+    if (setupPanelMode !== "") return setupPanelMode
+    if (!inDrillDown && isServiceConnectable(activeTab) && !isServiceConnected(activeTab)) {
+      return canonicalServiceId(activeTab)
+    }
+    return ""
+  }
+  readonly property bool showingSetupCard: activeSetupService !== ""
+  readonly property bool inDrillDown: activeTab !== "queue" && drillMode !== "" && !showingSetupCard
+  readonly property bool showNavSubTabs: activeTab === "navidrome" && !inDrillDown && !showingSetupCard
   readonly property bool isSearchTab: activeTab === "spotify" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube" || activeTab === "navidrome" || activeTab === "local" || activeTab === "podcast"
-  readonly property bool canCreatePlaylist: activeTab === "spotify" || activeTab === "navidrome" || activeTab === "local" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube"
-  readonly property bool canSortPlaylists: !inDrillDown && !searchActive && ((currentRowKind === "playlist" && activeTab !== "queue") || activeTab === "podcast")
-  readonly property bool canHidePlaylists: !inDrillDown && !searchActive && currentRowKind === "playlist" && (activeTab === "spotify" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube")
+  readonly property bool canCreatePlaylist: !showingSetupCard && (activeTab === "spotify" || activeTab === "navidrome" || activeTab === "local" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube")
+  readonly property bool canSortPlaylists: !showingSetupCard && !inDrillDown && !searchActive && ((currentRowKind === "playlist" && activeTab !== "queue") || activeTab === "podcast")
+  readonly property bool canHidePlaylists: !showingSetupCard && !inDrillDown && !searchActive && currentRowKind === "playlist" && (activeTab === "spotify" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube")
   readonly property int currentHiddenPlaylistsCount: canHidePlaylists ? Number((hiddenPlaylistsCountByProvider || {})[activeTab] || 0) : 0
   readonly property string currentPlaylistSortMode: String((playlistSortModeByProvider || {})[activeTab] || "default")
   readonly property bool currentPlaylistHasCustom: !!((playlistHasCustomByProvider || {})[activeTab])
-  readonly property bool showSearchBar: isSearchTab && !inDrillDown
-  readonly property bool showCreateBar: canCreatePlaylist && creatingPlaylist && !inDrillDown
-  readonly property bool searchActive: isSearchTab && searchQuery !== "" && searchProvider === activeTab
-  readonly property bool showPodcastFilter: activeTab === "podcast" && !inDrillDown
+  readonly property bool showSearchBar: isSearchTab && !inDrillDown && !showingSetupCard
+  readonly property bool showCreateBar: canCreatePlaylist && creatingPlaylist && !inDrillDown && !showingSetupCard
+  readonly property bool searchActive: isSearchTab && searchQuery !== "" && searchProvider === activeTab && !showingSetupCard
+  readonly property bool showPodcastFilter: activeTab === "podcast" && !inDrillDown && !showingSetupCard
 
   onMprisTitleChanged: {
     if (popup.open && mprisTitle !== "" && mprisTitle !== snapTitle && !ctlProc.running) {
@@ -1213,6 +1335,12 @@ KeyboardPanel {
     }
     if (obj.spotifySignedIn !== undefined) {
       spotifySignedIn = !!obj.spotifySignedIn
+    }
+    if (obj.serviceStatus && typeof obj.serviceStatus === "object") {
+      serviceStatus = obj.serviceStatus
+    }
+    if (Array.isArray(obj.installedBrowsers)) {
+      installedBrowsers = obj.installedBrowsers
     }
     if (obj.canWatchVideo !== undefined) {
       canWatchVideo = !!obj.canWatchVideo
@@ -1638,6 +1766,7 @@ KeyboardPanel {
     if (typeof listContainer !== "undefined" && listContainer) listContainer.endDrag(false)
     if (userInitiated) tabPickedByUser = true
     activeTab = tab
+    setupPanelMode = ""
     showHiddenPlaylists = false
     clearDrill()
     clearSearch()
@@ -1645,6 +1774,13 @@ KeyboardPanel {
     errorText = ""
     if (tab === "queue") {
       if (queueItems.length === 0) runCtl("snapshot", "snap", ["snapshot"])
+    } else if (isServiceConnectable(tab) && !isServiceConnected(tab)) {
+      if (tab === "navidrome") {
+        var navSt = (serviceStatus && serviceStatus.navidrome) ? serviceStatus.navidrome : ({})
+        if (navUrlInput && navUrlInput.text === "" && navSt.url) navUrlInput.text = String(navSt.url)
+        if (navUserInput && navUserInput.text === "" && navSt.user) navUserInput.text = String(navSt.user)
+      }
+      return
     } else if (tab === "navidrome") {
       loadNavSubTab(navSubTab, false)
     } else {
@@ -1835,6 +1971,8 @@ KeyboardPanel {
       closeContextMenu()
       hideTip(null)
       seekingDrag = false
+      setupPanelMode = ""
+      connectingService = false
       if (typeof listContainer !== "undefined" && listContainer) listContainer.endDrag(false)
       searchDebounceTimer.stop()
       cancelCreatePlaylist()
@@ -1849,6 +1987,7 @@ KeyboardPanel {
 
   // Sizing: wide pill-capsule panel adapting smoothly to list length and screen size
   readonly property int listDesiredHeight: {
+    if (showingSetupCard) return Commons.Style.space(276)
     var n = currentListModel ? currentListModel.length : 0
     if (n === 0) return Commons.Style.space(76)
     var rowH = Commons.Style.space(50)
@@ -1871,7 +2010,9 @@ KeyboardPanel {
   padding: 0
   contentWidth: targetWidth
   contentHeight: targetHeight
-  focusTarget: showCreateBar ? newPlaylistInput : (showSearchBar ? searchInput : card)
+  focusTarget: showingSetupCard
+    ? (activeSetupService === "navidrome" ? navUrlInput : card)
+    : (showCreateBar ? newPlaylistInput : (showSearchBar ? searchInput : card))
   borderSpec: Commons.Border.flat(
     popup.isPlaying
       ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42)
@@ -1990,18 +2131,48 @@ KeyboardPanel {
             var obj = JSON.parse(raw)
             if (!obj.ok) {
               popup.manualRefreshPending = false
+              popup.connectingService = false
               if (kind === "search") popup.searching = false
               popup.errorText = String(obj.error || "Cliamp unavailable")
             } else {
               popup.errorText = ""
-              if (kind === "progress" || kind === "seek") {
+              if (kind === "setup-launch") {
+                popup.connectingService = false
+                if (tag.indexOf("login:") === 0) {
+                  popup.showToast(popup.tr("toast.loginOpened", "Opened sign-in page in browser"))
+                } else {
+                  var wizName = popup.pendingToastTitle
+                  popup.pendingToastTitle = ""
+                  popup.showToast(
+                    wizName !== ""
+                      ? popup.tr("toast.setupLaunchedNamed", "Opened %1 setup…").arg(wizName)
+                      : popup.tr("toast.setupLaunched", "Opened setup wizard…")
+                  )
+                }
+              } else if (kind === "progress" || kind === "seek") {
                 popup.applyProgress(obj)
                 if (kind === "progress" && obj.title && String(obj.title) !== "" && String(obj.title) !== popup.snapTitle) {
                   popup.runCtl("snapshot", "snap", ["snapshot"])
                 }
               } else if (kind === "snapshot" || kind === "action") {
+                popup.connectingService = false
                 popup.applySnapshot(obj)
-                if (tag === "remove-queue") {
+                if (tag === "connect-ytmusic" || tag === "connect-navidrome") {
+                  popup.setupPanelMode = ""
+                  if (navPassInput) navPassInput.text = ""
+                  var connSvc = String(obj.connectedService || (tag === "connect-ytmusic" ? "ytmusic" : "navidrome"))
+                  popup.showToast(
+                    popup.tr("toast.serviceConnected", "Connected %1!").arg(popup.providerLabel(connSvc, connSvc))
+                  )
+                  popup.selectTab(connSvc, true)
+                } else if (tag === "refresh-services") {
+                  popup.showToast(popup.tr("toast.servicesRefreshed", "Account status refreshed"))
+                  if (popup.activeTab !== "queue" && (!popup.isServiceConnectable(popup.activeTab) || popup.isServiceConnected(popup.activeTab))) {
+                    popup.setupPanelMode = ""
+                    if (popup.activeTab === "navidrome") popup.loadNavSubTab(popup.navSubTab, true)
+                    else popup.runCtl("playlists", popup.activeTab, ["playlists", popup.activeTab, "--refresh"])
+                  }
+                } else if (tag === "remove-queue") {
                   var removedTitle = popup.pendingToastTitle
                   popup.pendingToastTitle = ""
                   popup.showToast(
@@ -2253,6 +2424,7 @@ KeyboardPanel {
     Keys.onEscapePressed: function(event) {
       event.accepted = true
       if (popup.contextMenuOpen) popup.closeContextMenu()
+      else if (popup.setupPanelMode !== "") popup.closeServiceSetup()
       else if (popup.creatingPlaylist) popup.cancelCreatePlaylist()
       else if (popup.inDrillDown) popup.stepBack()
       else if (popup.searchActive || searchInput.text !== "") popup.clearSearch()
@@ -4216,7 +4388,7 @@ KeyboardPanel {
           horizontalAlignment: Text.AlignHCenter
           wrapMode: Text.WordWrap
           textFormat: Text.PlainText
-          visible: listView.count === 0
+          visible: !popup.showingSetupCard && listView.count === 0
           text: {
             if (popup.errorText !== "") return popup.errorText
             if (popup.searching) return popup.tr("status.searching", "Searching…")
@@ -4234,8 +4406,854 @@ KeyboardPanel {
           font.pixelSize: Commons.Style.font.body
         }
 
+        // Seamless Onboarding / Sign-In & Accounts Setup Panel
+        Rectangle {
+          id: setupCardPanel
+          visible: popup.showingSetupCard
+          anchors.fill: parent
+          radius: Commons.Style.cornerRadius + 2
+          color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.045)
+          border.width: 1
+          border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+          clip: true
+
+          Flickable {
+            anchors.fill: parent
+            anchors.margins: Commons.Style.space(14)
+            contentWidth: width
+            contentHeight: setupCol.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            Column {
+              id: setupCol
+              width: parent.width
+              spacing: Commons.Style.space(10)
+
+              // Header: Service brand badge + Title + Back pill (when manually opened)
+              Row {
+                width: parent.width
+                spacing: Commons.Style.space(10)
+
+                Rectangle {
+                  width: Commons.Style.space(34)
+                  height: Commons.Style.space(34)
+                  radius: Commons.Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                  border.width: 1
+                  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: popup.activeSetupService === "accounts"
+                      ? "\u{F0004}"
+                      : (popup.sourceIcon(popup.activeSetupService) || "\u{F0004}")
+                    color: popup.activeSetupService === "accounts"
+                      ? Commons.Color.accent
+                      : (popup.sourceBrandColor(popup.activeSetupService) || Commons.Color.accent)
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.subtitle + 2
+                  }
+                }
+
+                Column {
+                  width: Math.max(
+                    Commons.Style.space(100),
+                    parent.width - Commons.Style.space(44) - (setupBackBtn.visible ? setupBackBtn.width + Commons.Style.space(10) : 0)
+                  )
+                  anchors.verticalCenter: parent.verticalCenter
+                  spacing: Commons.Style.space(2)
+
+                  Text {
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    text: {
+                      if (popup.activeSetupService === "accounts") return popup.tr("setup.accountsTitle", "Accounts & Services")
+                      if (popup.activeSetupService === "spotify") return popup.tr("setup.spotifyTitle", "Connect Spotify")
+                      if (popup.activeSetupService === "ytmusic") return popup.tr("setup.ytmusicTitle", "Connect YouTube Music")
+                      if (popup.activeSetupService === "navidrome") return popup.tr("setup.navidromeTitle", "Connect Navidrome")
+                      return popup.tr("setup.accountsTitle", "Accounts & Services")
+                    }
+                    color: Commons.Color.popups.text
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.body + 1
+                    font.bold: true
+                  }
+
+                  Text {
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    text: {
+                      if (popup.activeSetupService === "accounts") return popup.tr("setup.accountsSub", "Sign into your music services to browse playlists, search, and play.")
+                      if (popup.activeSetupService === "spotify") return popup.tr("setup.spotifySub", "Sign in with Spotify to browse playlists, search artists & podcasts, and play.")
+                      if (popup.activeSetupService === "ytmusic") return popup.tr("setup.ytmusicSub", "Use your browser's YouTube Music login — no API keys needed.")
+                      if (popup.activeSetupService === "navidrome") return popup.tr("setup.navidromeSub", "Enter your Navidrome / Subsonic server details to connect.")
+                      return ""
+                    }
+                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.62)
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.caption
+                  }
+                }
+
+                Rectangle {
+                  id: setupBackBtn
+                  visible: popup.setupPanelMode !== ""
+                  width: visible ? setupBackRow.implicitWidth + Commons.Style.space(16) : 0
+                  height: Commons.Style.space(26)
+                  radius: Commons.Style.cornerRadius
+                  anchors.verticalCenter: parent.verticalCenter
+                  color: setupBackArea.containsMouse
+                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+                  border.width: 1
+                  border.color: setupBackArea.containsMouse
+                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+                  Row {
+                    id: setupBackRow
+                    anchors.centerIn: parent
+                    spacing: Commons.Style.space(4)
+                    Text {
+                      textFormat: Text.PlainText
+                      text: "\u{F004D}"
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                      anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                      textFormat: Text.PlainText
+                      text: popup.tr("action.back", "Back")
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                      anchors.verticalCenter: parent.verticalCenter
+                    }
+                  }
+
+                  MouseArea {
+                    id: setupBackArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: popup.closeServiceSetup()
+                  }
+                }
+              }
+
+              // Inline error banner (e.g. invalid Navidrome URL or password)
+              Rectangle {
+                visible: popup.errorText !== ""
+                width: parent.width
+                height: visible ? setupErrLabel.implicitHeight + Commons.Style.space(10) : 0
+                radius: Commons.Style.cornerRadius
+                color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.16)
+                border.width: 1
+                border.color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.45)
+
+                Text {
+                  id: setupErrLabel
+                  anchors.fill: parent
+                  anchors.margins: Commons.Style.space(5)
+                  wrapMode: Text.WordWrap
+                  textFormat: Text.PlainText
+                  text: popup.errorText
+                  color: Commons.Color.urgent
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.caption
+                }
+              }
+
+              // --- VIEW 1: Unified Accounts Overview ---
+              Column {
+                visible: popup.activeSetupService === "accounts"
+                width: parent.width
+                spacing: Commons.Style.space(6)
+
+                Repeater {
+                  model: [
+                    { id: "spotify", label: popup.tr("tab.spotify", "Spotify") },
+                    { id: "ytmusic", label: popup.tr("tab.ytmusic", "YT Music") },
+                    { id: "navidrome", label: popup.tr("tab.navidrome", "Navidrome") }
+                  ]
+
+                  delegate: Rectangle {
+                    required property var modelData
+                    readonly property bool isConn: popup.isServiceConnected(modelData.id)
+                    width: parent.width
+                    height: Commons.Style.space(44)
+                    radius: Commons.Style.cornerRadius
+                    color: acctRowArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04)
+                    border.width: 1
+                    border.color: acctRowArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+
+                    MouseArea {
+                      id: acctRowArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openServiceSetup(modelData.id)
+                    }
+
+                    Row {
+                      anchors.fill: parent
+                      anchors.leftMargin: Commons.Style.space(12)
+                      anchors.rightMargin: Commons.Style.space(10)
+                      spacing: Commons.Style.space(10)
+
+                      Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: popup.sourceIcon(modelData.id)
+                        color: popup.sourceBrandColor(modelData.id) || Commons.Color.accent
+                        font.family: Commons.Style.font.family
+                        font.pixelSize: Commons.Style.font.subtitle + 1
+                      }
+
+                      Column {
+                        width: Math.max(Commons.Style.space(80), parent.width - Commons.Style.space(120))
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 0
+
+                        Text {
+                          width: parent.width
+                          textFormat: Text.PlainText
+                          elide: Text.ElideRight
+                          text: modelData.label
+                          color: Commons.Color.popups.text
+                          font.family: Commons.Style.font.family
+                          font.pixelSize: Commons.Style.font.body
+                          font.bold: true
+                        }
+                        Text {
+                          width: parent.width
+                          textFormat: Text.PlainText
+                          elide: Text.ElideRight
+                          text: popup.serviceDetail(modelData.id) || (isConn ? popup.tr("setup.connected", "Connected") : popup.tr("setup.notConnected", "Not connected"))
+                          color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.56)
+                          font.family: Commons.Style.font.family
+                          font.pixelSize: Commons.Style.font.caption
+                        }
+                      }
+
+                      Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: acctStatusLabel.implicitWidth + Commons.Style.space(18)
+                        height: Commons.Style.space(24)
+                        radius: height / 2
+                        color: isConn
+                          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+                          : Commons.Color.accent
+                        border.width: isConn ? 1 : 0
+                        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
+
+                        Text {
+                          id: acctStatusLabel
+                          anchors.centerIn: parent
+                          textFormat: Text.PlainText
+                          text: isConn ? popup.tr("setup.configure", "Manage") : popup.tr("setup.connectBtn", "Connect")
+                          color: isConn ? Commons.Color.accent : Commons.Color.background
+                          font.family: Commons.Style.font.family
+                          font.pixelSize: Commons.Style.font.caption
+                          font.bold: true
+                        }
+                      }
+                    }
+                  }
+                }
+
+                Row {
+                  width: parent.width
+                  spacing: Commons.Style.space(8)
+                  topPadding: Commons.Style.space(4)
+
+                  Rectangle {
+                    width: fullSetupLbl.implicitWidth + Commons.Style.space(20)
+                    height: Commons.Style.space(30)
+                    radius: Commons.Style.cornerRadius
+                    color: fullSetupArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07)
+                    border.width: 1
+                    border.color: fullSetupArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+
+                    Text {
+                      id: fullSetupLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F018D}  " + popup.tr("setup.cliampSetup", "Full Cliamp Setup")
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: fullSetupArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.launchSetupWizard("setup", "Cliamp")
+                    }
+                  }
+
+                  Rectangle {
+                    width: refAcctsLbl.implicitWidth + Commons.Style.space(20)
+                    height: Commons.Style.space(30)
+                    radius: Commons.Style.cornerRadius
+                    color: refAcctsArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07)
+                    border.width: 1
+                    border.color: refAcctsArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+
+                    Text {
+                      id: refAcctsLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F0450}  " + popup.tr("setup.refreshStatus", "Refresh status")
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: refAcctsArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.refreshServicesAndReload()
+                    }
+                  }
+                }
+              }
+
+              // --- VIEW 2: Spotify Guided Sign-In ---
+              Column {
+                visible: popup.activeSetupService === "spotify"
+                width: parent.width
+                spacing: Commons.Style.space(10)
+
+                Text {
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  textFormat: Text.PlainText
+                  text: popup.isServiceConnected("spotify")
+                    ? popup.tr("setup.spotifyConnectedInfo", "Connected (%1). Re-run setup or reset credentials to switch Spotify accounts.").arg(popup.serviceDetail("spotify"))
+                    : popup.tr("setup.spotifySteps", "Click below to launch Cliamp's guided Spotify login in a terminal window. Once signed in, click \"I'm Done — Refresh\".")
+                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.bodySmall
+                }
+
+                Row {
+                  spacing: Commons.Style.space(8)
+
+                  Rectangle {
+                    width: spSignLbl.implicitWidth + Commons.Style.space(24)
+                    height: Commons.Style.space(34)
+                    radius: Commons.Style.cornerRadius
+                    color: spSignArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+
+                    Text {
+                      id: spSignLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F04C7}  " + popup.tr("setup.signInSpotify", "Sign in with Spotify")
+                      color: Commons.Color.background
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: spSignArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.launchSetupWizard("spotify", "Spotify")
+                    }
+                  }
+
+                  Rectangle {
+                    width: spDoneLbl.implicitWidth + Commons.Style.space(20)
+                    height: Commons.Style.space(34)
+                    radius: Commons.Style.cornerRadius
+                    color: spDoneArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07)
+                    border.width: 1
+                    border.color: spDoneArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+                    Text {
+                      id: spDoneLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F0450}  " + popup.tr("setup.doneRefresh", "I'm Done — Refresh")
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                    }
+                    MouseArea {
+                      id: spDoneArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.refreshServicesAndReload()
+                    }
+                  }
+                }
+
+                Row {
+                  spacing: Commons.Style.space(8)
+
+                  Rectangle {
+                    width: spPairLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: spPairArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: spPairLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: popup.tr("setup.spotifyPair", "Pair via Spotify Connect")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: spPairArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.launchSetupWizard("spotify-pair", "Spotify Connect")
+                    }
+                  }
+
+                  Rectangle {
+                    width: spResetLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: spResetArea.containsMouse
+                      ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.22)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: spResetArea.containsMouse
+                      ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.55)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: spResetLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: popup.tr("setup.spotifyReset", "Reset Login")
+                      color: spResetArea.containsMouse ? Commons.Color.urgent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: spResetArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.launchSetupWizard("spotify-reset", "Spotify Reset")
+                    }
+                  }
+                }
+              }
+
+              // --- VIEW 3: YouTube Music 1-Click Browser Connect ---
+              Column {
+                visible: popup.activeSetupService === "ytmusic"
+                width: parent.width
+                spacing: Commons.Style.space(9)
+
+                Row {
+                  spacing: Commons.Style.space(8)
+
+                  Rectangle {
+                    width: ytOpenLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(30)
+                    radius: Commons.Style.cornerRadius
+                    color: ytOpenArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+                    border.width: 1
+                    border.color: ytOpenArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+
+                    Text {
+                      id: ytOpenLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F05C3}  " + popup.tr("setup.openYtMusicWeb", "1. Open music.youtube.com")
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: ytOpenArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openServiceLoginPage("ytmusic")
+                    }
+                  }
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: popup.tr("setup.ytSignInHint", "(sign in if needed)")
+                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.caption
+                  }
+                }
+
+                Text {
+                  width: parent.width
+                  textFormat: Text.PlainText
+                  text: popup.tr("setup.ytPickBrowser", "2. Connect using your browser's session:")
+                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
+                  font.family: Commons.Style.font.family
+                  font.pixelSize: Commons.Style.font.caption
+                }
+
+                Flow {
+                  width: parent.width
+                  spacing: Commons.Style.space(8)
+
+                  Repeater {
+                    model: popup.installedBrowsers && popup.installedBrowsers.length > 0
+                      ? popup.installedBrowsers
+                      : [
+                          { id: "chromium", label: "Chromium", cookiesFrom: "chromium+gnomekeyring", isDefault: true },
+                          { id: "brave", label: "Brave", cookiesFrom: "brave+gnomekeyring", isDefault: false },
+                          { id: "firefox", label: "Firefox", cookiesFrom: "firefox", isDefault: false }
+                        ]
+
+                    delegate: Rectangle {
+                      required property var modelData
+                      readonly property bool primary: !!modelData.isDefault
+                      width: brLbl.implicitWidth + Commons.Style.space(22)
+                      height: Commons.Style.space(32)
+                      radius: Commons.Style.cornerRadius
+                      opacity: popup.connectingService ? 0.6 : 1.0
+                      color: primary
+                        ? (brArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent)
+                        : (brArea.containsMouse
+                            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07))
+                      border.width: primary ? 0 : 1
+                      border.color: brArea.containsMouse
+                        ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.60)
+                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+                      Text {
+                        id: brLbl
+                        anchors.centerIn: parent
+                        textFormat: Text.PlainText
+                        text: primary
+                          ? popup.tr("setup.useBrowserDefault", "Use %1").arg(modelData.label)
+                          : modelData.label
+                        color: primary ? Commons.Color.background : Commons.Color.popups.text
+                        font.family: Commons.Style.font.family
+                        font.pixelSize: Commons.Style.font.bodySmall
+                        font.bold: primary
+                      }
+                      MouseArea {
+                        id: brArea
+                        anchors.fill: parent
+                        enabled: !popup.connectingService
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: popup.connectYtMusicBrowser(modelData.cookiesFrom, modelData.label)
+                      }
+                    }
+                  }
+                }
+
+                Row {
+                  spacing: Commons.Style.space(8)
+                  topPadding: Commons.Style.space(2)
+
+                  Rectangle {
+                    width: ytCliLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: ytCliArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: ytCliLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F018D}  " + popup.tr("setup.cliWizard", "CLI Setup Wizard")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: ytCliArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.launchSetupWizard("ytmusic", "YouTube Music")
+                    }
+                  }
+
+                  Rectangle {
+                    width: ytRefLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: ytRefArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: ytRefLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F0450}  " + popup.tr("setup.refreshStatus", "Refresh status")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: ytRefArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.refreshServicesAndReload()
+                    }
+                  }
+                }
+              }
+
+              // --- VIEW 4: Navidrome Inline Login Form ---
+              Column {
+                visible: popup.activeSetupService === "navidrome"
+                width: parent.width
+                spacing: Commons.Style.space(8)
+
+                Rectangle {
+                  width: parent.width
+                  height: Commons.Style.space(32)
+                  radius: Commons.Style.cornerRadius
+                  color: navUrlInput.activeFocus
+                    ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                  border.width: 1
+                  border.color: navUrlInput.activeFocus
+                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.leftMargin: Commons.Style.space(10)
+                    visible: navUrlInput.text === ""
+                    textFormat: Text.PlainText
+                    text: popup.tr("setup.navUrlPlaceholder", "Server URL (e.g. http://192.168.1.10:4533)")
+                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.bodySmall
+                  }
+                  TextInput {
+                    id: navUrlInput
+                    anchors.fill: parent
+                    anchors.leftMargin: Commons.Style.space(10)
+                    anchors.rightMargin: Commons.Style.space(10)
+                    verticalAlignment: TextInput.AlignVCenter
+                    color: Commons.Color.popups.text
+                    selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.bodySmall
+                    selectByMouse: true
+                    maximumLength: 200
+                    onAccepted: navUserInput.forceActiveFocus()
+                    Keys.onTabPressed: navUserInput.forceActiveFocus()
+                  }
+                }
+
+                Row {
+                  width: parent.width
+                  spacing: Commons.Style.space(8)
+
+                  Rectangle {
+                    width: (parent.width - Commons.Style.space(8)) / 2
+                    height: Commons.Style.space(32)
+                    radius: Commons.Style.cornerRadius
+                    color: navUserInput.activeFocus
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: navUserInput.activeFocus
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+
+                    Text {
+                      anchors.verticalCenter: parent.verticalCenter
+                      anchors.left: parent.left
+                      anchors.leftMargin: Commons.Style.space(10)
+                      visible: navUserInput.text === ""
+                      textFormat: Text.PlainText
+                      text: popup.tr("setup.navUserPlaceholder", "Username")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                    }
+                    TextInput {
+                      id: navUserInput
+                      anchors.fill: parent
+                      anchors.leftMargin: Commons.Style.space(10)
+                      anchors.rightMargin: Commons.Style.space(10)
+                      verticalAlignment: TextInput.AlignVCenter
+                      color: Commons.Color.popups.text
+                      selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                      selectByMouse: true
+                      maximumLength: 80
+                      onAccepted: navPassInput.forceActiveFocus()
+                      Keys.onTabPressed: navPassInput.forceActiveFocus()
+                    }
+                  }
+
+                  Rectangle {
+                    width: (parent.width - Commons.Style.space(8)) / 2
+                    height: Commons.Style.space(32)
+                    radius: Commons.Style.cornerRadius
+                    color: navPassInput.activeFocus
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: navPassInput.activeFocus
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+
+                    Text {
+                      anchors.verticalCenter: parent.verticalCenter
+                      anchors.left: parent.left
+                      anchors.leftMargin: Commons.Style.space(10)
+                      visible: navPassInput.text === ""
+                      textFormat: Text.PlainText
+                      text: popup.tr("setup.navPassPlaceholder", "Password")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                    }
+                    TextInput {
+                      id: navPassInput
+                      anchors.fill: parent
+                      anchors.leftMargin: Commons.Style.space(10)
+                      anchors.rightMargin: Commons.Style.space(10)
+                      verticalAlignment: TextInput.AlignVCenter
+                      echoMode: TextInput.Password
+                      color: Commons.Color.popups.text
+                      selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                      selectByMouse: true
+                      maximumLength: 160
+                      onAccepted: popup.connectNavidromeAccount(navUrlInput.text, navUserInput.text, navPassInput.text)
+                    }
+                  }
+                }
+
+                Row {
+                  spacing: Commons.Style.space(8)
+                  topPadding: Commons.Style.space(2)
+
+                  Rectangle {
+                    width: navConnLbl.implicitWidth + Commons.Style.space(24)
+                    height: Commons.Style.space(32)
+                    radius: Commons.Style.cornerRadius
+                    opacity: popup.connectingService ? 0.6 : 1.0
+                    color: navConnArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+
+                    Text {
+                      id: navConnLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: popup.connectingService
+                        ? popup.tr("setup.connecting", "Connecting…")
+                        : popup.tr("setup.testConnect", "Test & Connect")
+                      color: Commons.Color.background
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: navConnArea
+                      anchors.fill: parent
+                      enabled: !popup.connectingService
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.connectNavidromeAccount(navUrlInput.text, navUserInput.text, navPassInput.text)
+                    }
+                  }
+
+                  Rectangle {
+                    width: navCliLbl.implicitWidth + Commons.Style.space(18)
+                    height: Commons.Style.space(32)
+                    radius: Commons.Style.cornerRadius
+                    color: navCliArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: navCliLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F018D}  " + popup.tr("setup.cliWizard", "CLI Setup Wizard")
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: navCliArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.launchSetupWizard("navidrome", "Navidrome")
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
         ListView {
           id: listView
+          visible: !popup.showingSetupCard
           anchors.fill: parent
           clip: true
           spacing: Commons.Style.space(4)
