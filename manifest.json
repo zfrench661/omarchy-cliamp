@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.zfrench661.cliamp",
   "name": "Cliamp Visualizer & Switcher",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "zfrench661",
   "license": "MIT",
   "description": "Live PipeWire audio visualizer with all 45 Cliamp presets, album artwork, MPRIS transport controls, and scrollable Cliamp queue & provider switcher popup for the Omarchy bar",

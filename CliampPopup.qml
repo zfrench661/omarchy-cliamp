@@ -989,15 +989,15 @@ KeyboardPanel {
     var tgt = String(agentPromptTarget || "all")
     if (agentPrompts && agentPrompts[tgt]) return String(agentPrompts[tgt])
     if (tgt === "spotify") {
-      return "Help me set up and connect my Spotify account in Cliamp on Omarchy (`cliamp setup spotify` or `cliamp spotify soloist pair`), restart Cliamp, and verify `spotify` appears in `cliamp remote call provider.list`."
+      return "Help me set up and connect my Spotify account in Cliamp on Omarchy. Show clear click-by-click instructions and automatically open https://developer.spotify.com/dashboard (Redirect URI: http://127.0.0.1:19872/login, Web API), plus https://developer.spotify.com/dashboard/soloist and https://open.spotify.com if using Soloist, then run `cliamp setup spotify` and restart Cliamp."
     }
     if (tgt === "ytmusic") {
-      return "Help me set up and connect my YouTube Music account in Cliamp on Omarchy (ensure the `ytmusic` plugin is installed, configure `[ytmusic]` browser cookies or OAuth in `~/.config/cliamp/config.toml` with 0600 permissions), restart Cliamp, and verify `ytmusic` works."
+      return "Help me set up and connect my YouTube Music account in Cliamp on Omarchy. Open https://music.youtube.com via `xdg-open`, ensure the `ytmusic` plugin is installed, configure `[ytmusic]` browser cookies or OAuth in `~/.config/cliamp/config.toml` (0600 permissions), restart Cliamp, and verify `ytmusic` works."
     }
     if (tgt === "navidrome") {
       return "Help me connect my Navidrome server in Cliamp on Omarchy by testing `/rest/ping.view` and configuring `[navidrome]` in `~/.config/cliamp/config.toml` with 0600 permissions."
     }
-    return "Help me set up and connect BOTH my Spotify and YouTube Music accounts in Cliamp on this fresh Omarchy install (`cliamp setup spotify`, `ytmusic` plugin + browser cookies/OAuth in `~/.config/cliamp/config.toml`), then restart Cliamp and verify both appear in `cliamp remote call provider.list`."
+    return "Help me set up and connect BOTH my Spotify and YouTube Music accounts in Cliamp on this fresh Omarchy install. Show click-by-click instructions and open https://developer.spotify.com/dashboard (Redirect URI: http://127.0.0.1:19872/login), https://developer.spotify.com/dashboard/soloist (if using Soloist), and https://music.youtube.com via `xdg-open`, then verify both appear in `cliamp remote call provider.list`."
   }
 
   function isServiceConnectable(tab) {
@@ -2081,7 +2081,7 @@ KeyboardPanel {
 
   // Sizing: wide pill-capsule panel adapting smoothly to list length and screen size
   readonly property int listDesiredHeight: {
-    if (showingSetupCard) return activeSetupService === "agent" ? Commons.Style.space(322) : Commons.Style.space(292)
+    if (showingSetupCard) return activeSetupService === "agent" ? Commons.Style.space(344) : Commons.Style.space(292)
     var n = currentListModel ? currentListModel.length : 0
     if (n === 0) return Commons.Style.space(76)
     var rowH = Commons.Style.space(50)
@@ -5711,7 +5711,7 @@ KeyboardPanel {
                 // Scrollable prompt preview box
                 Rectangle {
                   width: parent.width
-                  height: Commons.Style.space(104)
+                  height: Commons.Style.space(126)
                   radius: Commons.Style.cornerRadius
                   color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.55)
                   border.width: 1

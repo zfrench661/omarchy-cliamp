@@ -207,21 +207,34 @@ def build_agent_setup_prompt(service):
     )
     if s == "spotify":
         return (
-            "Help me set up and connect my Spotify account in Cliamp on Omarchy so it works in the Omarchy Cliamp bar plugin.\n"
+            "Help me set up and connect my Spotify account in Cliamp on Omarchy so it works in the Omarchy Cliamp bar plugin. "
+            "Make this as easy as possible: show me clear click-by-click instructions AND automatically open each webpage in my browser with `xdg-open`!\n\n"
             "Please walk me through this step-by-step:\n"
-            "1. Check if `cliamp` is installed (`which cliamp` or `~/.local/bin/cliamp`), and help me install it if missing.\n"
-            "2. Check `~/.config/cliamp/config.toml` and `~/.config/cliamp/spotify_credentials.json` (do not print any secrets or tokens).\n"
-            "3. Guide me interactively through running `cliamp setup spotify` (or `cliamp spotify soloist pair` if I want Spotify Connect).\n"
-            "4. Restart `cliamp` (`cliamp remote call app.quit`) and verify `spotify` shows up in `cliamp remote call provider.list` so the Omarchy Cliamp plugin immediately loads my Spotify playlists and search."
+            "1. Check if `cliamp` is installed (`which cliamp` or `~/.local/bin/cliamp`), and help me install it if missing. "
+            "Inspect `~/.config/cliamp/config.toml` and `~/.config/cliamp/spotify_credentials.json` (never print any secrets, API keys, or tokens).\n"
+            "2. Get my Spotify Client ID (if `[spotify] client_id` is not already configured):\n"
+            "   - Automatically open the Spotify Developer Dashboard for me: `xdg-open \"https://developer.spotify.com/dashboard\"`\n"
+            "   - Display these exact instructions so I can follow along:\n"
+            "     • Sign into Spotify Developer Dashboard and click **Create app**\n"
+            "     • App name: `cliamp` (any short description)\n"
+            "     • Redirect URI (must match exactly): `http://127.0.0.1:19872/login`\n"
+            "     • Under APIs/SDKs, check **Web API**, accept terms, and click **Save**\n"
+            "     • Click **Settings**, copy the **Client ID**, and paste it here.\n"
+            "3. Ask if I want the default **librespot** backend (simplest, works right away) OR **Spotify Soloist** (official binary with lossless audio + Spotify Connect):\n"
+            "   - For **librespot** (default): save `[spotify]` (`enabled = true`, `client_id = \"...\"`, `bitrate = 320`) to `~/.config/cliamp/config.toml` with `0600` permissions (preserving all other sections).\n"
+            "   - For **Soloist**: automatically open `xdg-open \"https://developer.spotify.com/dashboard/soloist\"`, show me how to generate/copy my Soloist API key, save `[spotify]` (`enabled = true`, `client_id = \"...\"`, `backend = \"soloist\"`, `soloist_api_key = \"...\"`), run `cliamp spotify soloist install`, then open `xdg-open \"https://open.spotify.com\"` and run `cliamp spotify soloist pair` so I can select `cliamp` in Spotify Connect.\n"
+            "4. Run `cliamp setup spotify` (opening the Spotify login approval page in my browser if needed) so Cliamp saves my OAuth session.\n"
+            "5. Restart `cliamp` (`cliamp remote call app.quit`) and verify `spotify` appears in `cliamp remote call provider.list` so the Omarchy Cliamp plugin immediately loads my playlists, search, and podcasts."
         )
     if s == "ytmusic":
         return (
-            "Help me set up and connect my YouTube Music account in Cliamp on Omarchy so it works in the Omarchy Cliamp bar plugin.\n"
-            f"{browser_hint}\n"
+            "Help me set up and connect my YouTube Music account in Cliamp on Omarchy so it works in the Omarchy Cliamp bar plugin. "
+            "Show me clear step-by-step instructions AND automatically open the webpage in my browser with `xdg-open`!\n"
+            f"{browser_hint}\n\n"
             "Please walk me through this step-by-step:\n"
             "1. Check if `cliamp` is installed and whether the `ytmusic` plugin is installed (`cliamp plugins list`), installing it if missing.\n"
-            "2. Confirm I am signed into https://music.youtube.com in my browser (or ask if I prefer Google OAuth via `cliamp setup ytmusic`).\n"
-            "3. Configure `[ytmusic]` in `~/.config/cliamp/config.toml` (`enabled = true` and `cookies_from = \"<browser>+gnomekeyring\"` for Chromium/Brave/Chrome or `\"firefox\"` for Firefox), keeping `0600` file permissions and preserving other settings.\n"
+            "2. Open YouTube Music in my browser (`xdg-open \"https://music.youtube.com\"`) and confirm I am signed in (or ask if I prefer Google OAuth via `cliamp setup ytmusic`).\n"
+            "3. Configure `[ytmusic]` in `~/.config/cliamp/config.toml` (`enabled = true` and `cookies_from = \"<browser>+gnomekeyring\"` for Brave/Chromium/Chrome or `\"firefox\"` for Firefox), keeping `0600` file permissions and preserving other settings.\n"
             "4. Restart `cliamp` (`cliamp remote call app.quit`) and verify `ytmusic` shows up in `cliamp remote call provider.list` and loads my playlists."
         )
     if s == "navidrome":
@@ -234,12 +247,17 @@ def build_agent_setup_prompt(service):
             "4. Restart `cliamp` and verify `navidrome` artists, albums, and playlists load cleanly."
         )
     return (
-        "Help me set up and connect BOTH my Spotify and YouTube Music accounts in Cliamp on this fresh Omarchy install so they work seamlessly in the Omarchy Cliamp bar plugin.\n"
-        f"{browser_hint}\n"
+        "Help me set up and connect BOTH my Spotify and YouTube Music accounts in Cliamp on this fresh Omarchy install so they work seamlessly in the Omarchy Cliamp bar plugin. "
+        "Show me clear click-by-click instructions AND automatically open each webpage in my browser with `xdg-open`!\n"
+        f"{browser_hint}\n\n"
         "Please walk me through this step-by-step:\n"
         "1. Check if `cliamp` is installed (`which cliamp` or `~/.local/bin/cliamp`), and help me install it if missing.\n"
-        "2. Spotify: Guide me interactively through `cliamp setup spotify` (or `cliamp spotify soloist pair`) and verify Spotify credentials are saved without printing any secrets.\n"
-        "3. YouTube Music: Verify the `ytmusic` plugin is installed in Cliamp, confirm I'm signed into https://music.youtube.com in my browser, and configure `[ytmusic]` (`enabled = true` + `cookies_from`) in `~/.config/cliamp/config.toml` with `0600` permissions (or run `cliamp setup ytmusic` if I prefer OAuth).\n"
+        "2. **Spotify:**\n"
+        "   - Open `xdg-open \"https://developer.spotify.com/dashboard\"` and show me how to create an app named `cliamp` with exact Redirect URI `http://127.0.0.1:19872/login` and **Web API** checked, then copy the **Client ID**.\n"
+        "   - Ask if I want default **librespot** or **Spotify Soloist** (if Soloist, also open `xdg-open \"https://developer.spotify.com/dashboard/soloist\"` for the API key and `xdg-open \"https://open.spotify.com\"` for `cliamp spotify soloist pair`).\n"
+        "   - Save `[spotify]` in `~/.config/cliamp/config.toml` (`0600` permissions) and run `cliamp setup spotify` (never print secrets/tokens).\n"
+        "3. **YouTube Music:**\n"
+        "   - Verify the `ytmusic` plugin is installed in Cliamp, open `xdg-open \"https://music.youtube.com\"` to confirm I'm signed in, and configure `[ytmusic]` (`enabled = true` + `cookies_from`) in `~/.config/cliamp/config.toml` (`0600` permissions) — or run `cliamp setup ytmusic` if I prefer OAuth.\n"
         "4. Restart `cliamp` (`cliamp remote call app.quit`) and verify both `spotify` and `ytmusic` appear in `cliamp remote call provider.list`."
     )
 
