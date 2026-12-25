@@ -67,6 +67,20 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 | `maxTrackWidth` | number (`120`–`520`) | `280` | Maximum horizontal width (in logical pixels) for the scrolling track title. |
 | `showBarArt` | boolean | `true` | Show a compact rounded album art thumbnail next to the track title in the horizontal bar. |
 
+## Updating
+
+If installed via `omarchy plugin add`:
+
+```bash
+omarchy plugin update io.github.zfrench661.cliamp
+```
+
+If UI changes do not appear immediately after updating (due to Qt QML caching), restart the shell:
+
+```bash
+omarchy-restart-shell
+```
+
 ## Removal
 
 ```bash
