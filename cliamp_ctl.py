@@ -14,6 +14,7 @@ CLIAMP_BIN = os.path.join(HOME, ".local", "bin", "cliamp")
 if not os.path.isfile(CLIAMP_BIN):
     CLIAMP_BIN = "cliamp"
 SOCK_PATH = os.path.join(HOME, ".config", "cliamp", "cliamp.sock")
+SPOTIFY_CREDS_FILE = os.path.join(HOME, ".config", "cliamp", "spotify_credentials.json")
 CACHE_DIR = os.path.join(HOME, ".cache", "omarchy", "cliamp-popup")
 STATE_DIR = os.path.join(
     os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"),
@@ -391,6 +392,22 @@ def normalize_albums(raw_albums, provider):
     return out
 
 
+def spotify_signed_in(available_providers=None):
+    if available_providers is not None:
+        if not any(isinstance(p, dict) and p.get("id") == "spotify" for p in available_providers):
+            return False
+    if not os.path.isfile(SPOTIFY_CREDS_FILE):
+        return False
+    try:
+        if os.path.getsize(SPOTIFY_CREDS_FILE) <= 2:
+            return False
+        with open(SPOTIFY_CREDS_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return isinstance(data, dict) and bool(data.get("refresh_token") or data.get("data") or data.get("username"))
+    except (OSError, ValueError):
+        return False
+
+
 def build_snapshot():
     ensure_running()
     snap = run_cliamp(["remote", "state"], timeout=4)
@@ -489,6 +506,7 @@ def build_snapshot():
         "duration": int(float(player.get("duration") or track_obj.get("duration") or 0)),
         "visualizer": vis_active,
         "visualizers": vis_list,
+        "spotifySignedIn": spotify_signed_in(available_providers),
         "queue": visible_queue,
         "availableProviders": available_providers,
         "enabledSources": enabled_sources,
@@ -535,6 +553,13 @@ def fetch_playlists(provider, refresh=False):
     ensure_running()
     res = remote_call("provider.playlists", {"provider": provider, "limit": 200}, timeout=15)
     raw = res.get("items") or res.get("playlists") or []
+    if provider == "podcast" and not raw:
+        try:
+            remote_call("provider.catalog", {"provider": "podcast", "limit": 25}, timeout=15)
+            res = remote_call("provider.playlists", {"provider": provider, "limit": 200}, timeout=15)
+            raw = res.get("items") or res.get("playlists") or []
+        except Exception:
+            pass
     items = []
     for p in raw[:200]:
         if not isinstance(p, dict):
@@ -657,7 +682,7 @@ def save_search_cache(provider, query, raw_items):
         cpath = os.path.join(CACHE_DIR, "search-last.json")
         tmp = cpath + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"provider": provider, "query": query, "items": raw_items[:60]}, fh)
+            json.dump({"provider": provider, "query": query, "items": raw_items[:80]}, fh)
         os.replace(tmp, cpath)
     except OSError:
         pass
@@ -676,25 +701,54 @@ def load_search_raw_item(provider, query, track_index):
                 and cached.get("query") == query
                 and isinstance(cached.get("items"), list)
             ):
+                if 0 <= idx < len(cached["items"]) and isinstance(cached["items"][idx], dict):
+                    return cached["items"][idx]
                 for t in cached["items"]:
                     if isinstance(t, dict) and t.get("index") == idx:
                         return t
-                if 0 <= idx < len(cached["items"]) and isinstance(cached["items"][idx], dict):
-                    return cached["items"][idx]
         except (OSError, ValueError):
             pass
     return fetch_raw_track("provider.search", {"provider": provider, "query": query}, idx)
 
 
+def fetch_spotify_search_pages(query, need_episodes=False):
+    res1 = remote_call(
+        "provider.search",
+        {"provider": "spotify", "query": query, "offset": 0, "limit": 100},
+        timeout=20,
+    )
+    raw = [t for t in (res1.get("items") or res1.get("tracks") or []) if isinstance(t, dict)]
+    if need_episodes and res1.get("next_offset") is not None:
+        try:
+            res2 = remote_call(
+                "provider.search",
+                {"provider": "spotify", "query": query, "offset": int(res1["next_offset"]), "limit": 100},
+                timeout=20,
+            )
+            raw.extend(t for t in (res2.get("items") or res2.get("tracks") or []) if isinstance(t, dict))
+        except Exception:
+            pass
+
+    albums, tracks, episodes = [], [], []
+    for item in raw:
+        meta = item.get("provider_meta") if isinstance(item.get("provider_meta"), dict) else {}
+        path = str(item.get("path") or "")
+        kind_raw = str(meta.get("kind") or "").strip().lower()
+        if ":episode:" in path or ":show:" in path or kind_raw in ("episode", "show"):
+            episodes.append(item)
+        elif kind_raw == "album" or path.startswith("spotify:album:"):
+            albums.append(item)
+        else:
+            tracks.append(item)
+    return albums, tracks, episodes
+
+
 def normalize_search_items(raw_items, provider):
     out = []
-    for i, item in enumerate((raw_items or [])[:60]):
+    for i, item in enumerate((raw_items or [])[:80]):
         if not isinstance(item, dict):
             continue
-        idx = item.get("index")
-        if idx is None:
-            idx = i
-        idx = int(idx)
+        idx = i
         meta = item.get("provider_meta") if isinstance(item.get("provider_meta"), dict) else {}
         path = str(item.get("path") or "")
         kind_raw = str(meta.get("kind") or "").strip().lower()
@@ -702,6 +756,8 @@ def normalize_search_items(raw_items, provider):
         artist = clean(item.get("artist") or "", 70)
         album = clean(item.get("album") or "", 80)
         art_url = clean_art_url(item.get("album_art_url") or item.get("cover_art_url") or "") or youtube_thumb_url(path)
+        item_provider = str(item.get("_source") or provider)
+        is_spotify_ep = ":episode:" in path or ":show:" in path or kind_raw in ("episode", "show")
 
         if kind_raw == "album" or path.startswith("spotify:album:"):
             album_id = str(meta.get("albumID") or (path.split(":")[-1] if path.startswith("spotify:album:") else "") or "")
@@ -718,18 +774,23 @@ def normalize_search_items(raw_items, provider):
                 "year": int(year) if isinstance(year, (int, float)) and year > 0 else 0,
                 "count": int(count) if isinstance(count, (int, float)) and count >= 0 else -1,
                 "artUrl": art_url,
-                "provider": provider,
+                "provider": item_provider,
+                "source": item_provider,
             })
         else:
+            display_artist = artist or album
+            if provider == "podcast" and is_spotify_ep:
+                display_artist = f"{display_artist} · Spotify" if display_artist else "Spotify Podcast"
             out.append({
                 "kind": "track",
                 "index": idx,
                 "title": title or f"Track {idx + 1}",
-                "artist": artist or album,
+                "artist": display_artist,
                 "album": album,
                 "artUrl": art_url,
                 "duration": fmt_dur(item.get("duration") or item.get("duration_secs")),
-                "provider": provider,
+                "provider": item_provider,
+                "source": "spotify" if is_spotify_ep else item_provider,
             })
     return out
 
@@ -740,6 +801,57 @@ def search_provider(provider, query):
     if not q:
         return {"ok": True, "provider": provider, "query": "", "items": []}
     ensure_running()
+
+    if provider == "spotify":
+        albums, tracks, _ = fetch_spotify_search_pages(q, need_episodes=False)
+        raw = tracks[:18] + albums[:15]
+        save_search_cache(provider, q, raw)
+        return {
+            "ok": True,
+            "provider": provider,
+            "query": q,
+            "items": normalize_search_items(raw, provider),
+        }
+
+    if provider == "podcast":
+        combined = []
+        try:
+            res = remote_call(
+                "provider.search",
+                {"provider": "podcast", "query": q, "limit": 20},
+                timeout=20,
+            )
+            for t in (res.get("items") or res.get("tracks") or [])[:20]:
+                if isinstance(t, dict):
+                    entry = dict(t)
+                    entry["_source"] = "podcast"
+                    combined.append(entry)
+        except Exception:
+            pass
+
+        spotify_included = False
+        if spotify_signed_in():
+            try:
+                _, _, episodes = fetch_spotify_search_pages(q, need_episodes=True)
+                for ep in episodes[:25]:
+                    entry = dict(ep)
+                    entry["_source"] = "spotify"
+                    combined.append(entry)
+                spotify_included = len(episodes) > 0
+            except Exception:
+                pass
+
+        # Strip private helper key before caching raw cliamp track dicts
+        clean_raw = [{k: v for k, v in item.items() if k != "_source"} for item in combined]
+        save_search_cache(provider, q, clean_raw)
+        return {
+            "ok": True,
+            "provider": provider,
+            "query": q,
+            "spotifyIncluded": spotify_included,
+            "items": normalize_search_items(combined, provider),
+        }
+
     res = remote_call(
         "provider.search",
         {"provider": provider, "query": q, "limit": 30},

@@ -262,7 +262,7 @@ KeyboardPanel {
     } else if (popup.searchActive && !popup.inDrillDown && rowKind === "track") {
       var sIdx = Number(rowData.index)
       var sTitle = String(rowData.title || "")
-      var sProv = String(rowData.provider || popup.activeTab)
+      var sProv = popup.searchProvider || popup.activeTab
       items.push({
         kind: "action",
         icon: "\u{F040A}",
@@ -390,11 +390,13 @@ KeyboardPanel {
   // Navidrome sub-tab: "artists" | "albums" | "playlists"
   property string navSubTab: "artists"
 
-  // Search state for Spotify & YouTube tabs
+  // Search state for Spotify, Navidrome, YouTube & Podcast tabs
   property string searchQuery: ""
   property string searchProvider: ""
   property var searchResults: []
   property bool searching: false
+  property bool spotifySignedIn: false
+  property string podcastSearchFilter: "all"
 
   // Cached collections
   property var playlistsByProvider: ({})
@@ -439,9 +441,10 @@ KeyboardPanel {
   }
   readonly property bool inDrillDown: activeTab !== "queue" && drillMode !== ""
   readonly property bool showNavSubTabs: activeTab === "navidrome" && !inDrillDown
-  readonly property bool isSearchTab: activeTab === "spotify" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube" || activeTab === "navidrome"
+  readonly property bool isSearchTab: activeTab === "spotify" || activeTab === "ytmusic" || activeTab === "yt" || activeTab === "youtube" || activeTab === "navidrome" || activeTab === "podcast"
   readonly property bool showSearchBar: isSearchTab && !inDrillDown
   readonly property bool searchActive: isSearchTab && searchQuery !== "" && searchProvider === activeTab
+  readonly property bool showPodcastFilter: activeTab === "podcast" && searchActive && !inDrillDown && spotifySignedIn
 
   onMprisTitleChanged: {
     if (popup.open && mprisTitle !== "" && mprisTitle !== snapTitle && !ctlProc.running) {
@@ -466,7 +469,20 @@ KeyboardPanel {
     if (activeTab === "queue") return queueItems || []
     if (drillMode === "playlist" || drillMode === "album") return drillTracks || []
     if (drillMode === "artist") return drillArtistAlbums || []
-    if (searchActive) return searchResults || []
+    if (searchActive) {
+      var list = searchResults || []
+      if (activeTab === "podcast" && podcastSearchFilter !== "all") {
+        var filtered = []
+        for (var i = 0; i < list.length; i++) {
+          var item = list[i]
+          if (item && String(item.source || item.provider || "podcast") === podcastSearchFilter) {
+            filtered.push(item)
+          }
+        }
+        return filtered
+      }
+      return list
+    }
     if (activeTab === "navidrome") {
       if (navSubTab === "artists") return navArtists || []
       if (navSubTab === "albums") return navAlbums || []
@@ -558,6 +574,9 @@ KeyboardPanel {
       if (list.indexOf("queue") === -1) list.unshift("queue")
       enabledSources = list
     }
+    if (obj.spotifySignedIn !== undefined) {
+      spotifySignedIn = !!obj.spotifySignedIn
+    }
     if (owner && typeof owner.syncVisualizerFromPopup === "function") {
       owner.syncVisualizerFromPopup(String(obj.visualizer || ""), obj.visualizers)
     }
@@ -613,6 +632,7 @@ KeyboardPanel {
     searchProvider = ""
     searchResults = []
     searching = false
+    podcastSearchFilter = "all"
     if (searchInput && searchInput.text !== "") searchInput.text = ""
   }
 
@@ -863,9 +883,10 @@ KeyboardPanel {
     + (inDrillDown ? 40 : 0)
     + (showNavSubTabs ? 40 : 0)
     + (showSearchBar ? 40 : 0)
+    + (showPodcastFilter ? 36 : 0)
   )
   readonly property int targetHeight: popup.cappedContentHeight(
-    Math.min(Commons.Style.space(showNavSubTabs && showSearchBar ? 524 : 496), headerHeight + listDesiredHeight + Commons.Style.space(28))
+    Math.min(Commons.Style.space((showNavSubTabs || showPodcastFilter) && showSearchBar ? 524 : 496), headerHeight + listDesiredHeight + Commons.Style.space(28))
   )
 
   padding: 0
@@ -2064,7 +2085,9 @@ KeyboardPanel {
               visible: searchInput.text === ""
               elide: Text.ElideRight
               textFormat: Text.PlainText
-              text: popup.tr("search.placeholder", "Search %1…").arg(popup.providerLabel(popup.activeTab, popup.activeTab))
+              text: (popup.activeTab === "podcast" && popup.spotifySignedIn)
+                ? popup.tr("search.placeholderPodcastSpotify", "Search Podcasts & Spotify…")
+                : popup.tr("search.placeholder", "Search %1…").arg(popup.providerLabel(popup.activeTab, popup.activeTab))
               color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
               font.family: Commons.Style.font.family
               font.pixelSize: Commons.Style.font.bodySmall
@@ -2173,6 +2196,61 @@ KeyboardPanel {
         }
       }
 
+      // 3d. Podcast Search Source Filter Pills (when signed into Spotify on cliamp)
+      Item {
+        visible: popup.showPodcastFilter
+        width: parent.width
+        height: visible ? Commons.Style.space(26) : 0
+
+        Row {
+          anchors.left: parent.left
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Commons.Style.space(6)
+
+          Repeater {
+            model: [
+              { id: "all", label: popup.tr("filter.all", "All") },
+              { id: "podcast", label: popup.tr("filter.shows", "Shows") },
+              { id: "spotify", label: popup.tr("tab.spotify", "Spotify") }
+            ]
+
+            delegate: Rectangle {
+              required property var modelData
+              readonly property bool selected: popup.podcastSearchFilter === modelData.id
+              width: pfLabel.implicitWidth + Commons.Style.space(16)
+              height: Commons.Style.space(24)
+              radius: Commons.Style.cornerRadius
+              color: selected
+                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                : (pfHover.containsMouse
+                    ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04))
+              border.width: selected ? 1 : 0
+              border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
+
+              Text {
+                id: pfLabel
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: modelData.label
+                color: selected ? Commons.Color.accent : Commons.Color.popups.text
+                font.family: Commons.Style.font.family
+                font.pixelSize: Commons.Style.font.caption
+                font.bold: selected
+              }
+
+              MouseArea {
+                id: pfHover
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: popup.podcastSearchFilter = modelData.id
+              }
+            }
+          }
+        }
+      }
+
       // 4. Scrollable Song / Playlist / Artist / Album List
       Item {
         width: parent.width
@@ -2252,7 +2330,7 @@ KeyboardPanel {
                 } else if (popup.drillMode === "album") {
                   popup.playAlbumTrack(popup.drillProvider, popup.drillId, Number(modelData.index))
                 } else if (popup.searchActive && rowKind === "track") {
-                  popup.playSearchTrack(String(modelData.provider || popup.activeTab), popup.searchQuery, Number(modelData.index))
+                  popup.playSearchTrack(popup.searchProvider || popup.activeTab, popup.searchQuery, Number(modelData.index))
                 } else if (rowKind === "artist") {
                   popup.openArtistAlbums(String(modelData.provider || popup.activeTab), String(modelData.id), String(modelData.name))
                 } else if (rowKind === "album") {
