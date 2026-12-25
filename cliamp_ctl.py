@@ -20,9 +20,10 @@ STATE_DIR = os.path.join(
     "omarchy",
 )
 SOURCES_FILE = os.path.join(STATE_DIR, "cliamp-sources.json")
+QUICKPLAY_FILE = os.path.join(STATE_DIR, "cliamp-quickplay.json")
 
 PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-DEFAULT_SOURCE_ORDER = ["spotify", "local", "navidrome", "cliamp", "ytmusic"]
+DEFAULT_SOURCE_ORDER = ["queue", "spotify", "local", "navidrome", "cliamp", "ytmusic"]
 FALLBACK_PROVIDERS = [
     {"id": "spotify", "name": "Spotify", "artists": False, "albums": False},
     {"id": "local", "name": "Local", "artists": False, "albums": False},
@@ -88,10 +89,10 @@ def fetch_available_providers():
 def default_sources_for(available):
     avail_ids = [p["id"] for p in available]
     avail_set = set(avail_ids)
-    chosen = [pid for pid in DEFAULT_SOURCE_ORDER if pid in avail_set]
-    if chosen:
+    chosen = [pid for pid in DEFAULT_SOURCE_ORDER if pid == "queue" or pid in avail_set]
+    if len(chosen) > 1:
         return chosen
-    return avail_ids[:5]
+    return ["queue"] + avail_ids[:5]
 
 
 def load_enabled_sources(available):
@@ -106,9 +107,11 @@ def load_enabled_sources(available):
                 seen = set()
                 for entry in raw[:64]:
                     pid = str(entry or "").strip().lower()
-                    if pid in avail_set and pid not in seen:
+                    if (pid == "queue" or pid in avail_set) and pid not in seen:
                         cleaned.append(pid)
                         seen.add(pid)
+                if "queue" not in seen:
+                    cleaned.insert(0, "queue")
                 return cleaned
         except (OSError, ValueError):
             pass
@@ -121,6 +124,33 @@ def save_enabled_sources(sources):
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump({"sources": sources}, fh, indent=2)
     os.replace(tmp, SOURCES_FILE)
+
+
+def load_quickplay_path():
+    if os.path.isfile(QUICKPLAY_FILE):
+        try:
+            with open(QUICKPLAY_FILE, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                return str(data.get("path") or "")
+        except (OSError, ValueError):
+            pass
+    return ""
+
+
+def save_quickplay_path(path):
+    try:
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        if not path:
+            if os.path.isfile(QUICKPLAY_FILE):
+                os.remove(QUICKPLAY_FILE)
+            return
+        tmp = QUICKPLAY_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"path": str(path)}, fh)
+        os.replace(tmp, QUICKPLAY_FILE)
+    except OSError:
+        pass
 
 
 def clean(text, limit=110):
@@ -221,7 +251,7 @@ def build_snapshot():
     ensure_running()
     snap = run_cliamp(["remote", "state"], timeout=4)
     q_res = remote_call("queue.list", {"limit": 200}, timeout=5)
-    queue = normalize_tracks(q_res.get("items") or q_res.get("tracks"))
+    raw_items = q_res.get("items") or q_res.get("tracks") or []
 
     player = snap.get("player") if isinstance(snap.get("player"), dict) else {}
     q_meta = snap.get("queue") if isinstance(snap.get("queue"), dict) else {}
@@ -232,11 +262,50 @@ def build_snapshot():
         idx = q_res.get("index", -1)
     idx = int(idx)
 
+    # Hide ephemeral left-click track from the Queue list (only right-click "Add to queue" belongs in Queue)
+    qp_path = load_quickplay_path()
+    hide_idx = -1
+    if qp_path:
+        qp_indices = []
+        for i, item in enumerate(raw_items):
+            if not isinstance(item, dict):
+                continue
+            item_idx = int(item.get("index")) if item.get("index") is not None else i
+            if str(item.get("path") or "") == qp_path:
+                qp_indices.append(item_idx)
+        if not qp_indices:
+            save_quickplay_path("")
+        elif idx in qp_indices:
+            hide_idx = idx
+        else:
+            # Playback moved on to a real queued song; clean up the finished ephemeral track
+            try:
+                remote_call("queue.remove", {"index": qp_indices[0]}, timeout=5)
+                save_quickplay_path("")
+                snap = run_cliamp(["remote", "state"], timeout=4)
+                q_res = remote_call("queue.list", {"limit": 200}, timeout=5)
+                raw_items = q_res.get("items") or q_res.get("tracks") or []
+                player = snap.get("player") if isinstance(snap.get("player"), dict) else {}
+                q_meta = snap.get("queue") if isinstance(snap.get("queue"), dict) else {}
+                track_obj = snap.get("track") if isinstance(snap.get("track"), dict) else {}
+                idx = q_meta.get("index")
+                if idx is None:
+                    idx = q_res.get("index", -1)
+                idx = int(idx)
+            except Exception:
+                hide_idx = qp_indices[0]
+
+    all_queue = normalize_tracks(raw_items)
+    visible_queue = [t for t in all_queue if t["index"] != hide_idx]
+
     title = clean(track_obj.get("title") or "", 100)
     artist = clean(track_obj.get("artist") or "", 70)
-    if not title and 0 <= idx < len(queue):
-        title = queue[idx]["title"]
-        artist = queue[idx]["artist"]
+    if not title:
+        for t in all_queue:
+            if t["index"] == idx:
+                title = t["title"]
+                artist = t["artist"]
+                break
 
     available_providers = fetch_available_providers()
     enabled_sources = load_enabled_sources(available_providers)
@@ -251,7 +320,7 @@ def build_snapshot():
         "repeat": clean(q_meta.get("repeat") or "off", 16).capitalize(),
         "position": int(float(player.get("position") or 0)),
         "duration": int(float(player.get("duration") or track_obj.get("duration") or 0)),
-        "queue": queue,
+        "queue": visible_queue,
         "availableProviders": available_providers,
         "enabledSources": enabled_sources,
     }
@@ -445,13 +514,63 @@ def fetch_raw_track(method, params, track_index):
 def enqueue_single_track(provider, method, params, track_index, play_next=False):
     provider = validate_provider(provider)
     raw = fetch_raw_track(method, params, track_index)
-    add_params = {"tracks": [strip_track_index(raw)]}
-    if play_next:
-        add_params["next"] = True
-    remote_call("queue.add", add_params, timeout=12)
+    raw_path = str(raw.get("path") or "")
+    prev_qp = load_quickplay_path()
+    # If the user explicitly queues the currently quick-played track, promote it instead of duplicating
+    if raw_path and raw_path == prev_qp and not play_next:
+        save_quickplay_path("")
+    else:
+        add_params = {"tracks": [strip_track_index(raw)]}
+        if play_next:
+            add_params["next"] = True
+        remote_call("queue.add", add_params, timeout=12)
     snap = build_snapshot()
     snap["addedTitle"] = clean(raw.get("title") or raw.get("name") or "", 90)
     return snap
+
+
+def play_single_track(provider, method, params, track_index):
+    """Play a single track without dumping its entire playlist/album into the queue.
+    Replaces any previously quick-played track so browsing/clicking tracks never piles up in the queue."""
+    provider = validate_provider(provider)
+    raw = fetch_raw_track(method, params, track_index)
+    raw_path = str(raw.get("path") or "")
+    prev_path = load_quickplay_path()
+
+    # Check if this exact track is already the active track in cliamp
+    q_before = remote_call("queue.list", {"limit": 200}, timeout=5)
+    cur_idx = q_before.get("index", -1)
+    before_items = q_before.get("items") or q_before.get("tracks") or []
+    if raw_path and isinstance(cur_idx, int) and 0 <= cur_idx < len(before_items):
+        cur_item = before_items[cur_idx]
+        if isinstance(cur_item, dict) and str(cur_item.get("path") or "") == raw_path:
+            remote_call("queue.play", {"index": cur_idx}, timeout=8)
+            return build_snapshot()
+
+    # Insert just this one track next and start playing it immediately
+    remote_call("queue.add", {"tracks": [strip_track_index(raw)], "next": True, "play": True}, timeout=12)
+
+    # Remove the previously quick-played track (if any) so clicked tracks never accumulate in the queue
+    if prev_path and prev_path != raw_path:
+        q_after = remote_call("queue.list", {"limit": 200}, timeout=5)
+        new_cur = q_after.get("index", -1)
+        after_items = q_after.get("items") or q_after.get("tracks") or []
+        for i, item in enumerate(after_items):
+            if not isinstance(item, dict):
+                continue
+            item_idx = item.get("index")
+            idx = int(item_idx) if item_idx is not None else i
+            if idx == new_cur:
+                continue
+            if str(item.get("path") or "") == prev_path:
+                try:
+                    remote_call("queue.remove", {"index": idx}, timeout=6)
+                except Exception:
+                    pass
+                break
+
+    save_quickplay_path(raw_path)
+    return build_snapshot()
 
 
 def enqueue_collection(provider, method, params):
@@ -469,6 +588,7 @@ def enqueue_collection(provider, method, params):
 
 def load_and_play(params):
     ensure_running()
+    save_quickplay_path("")
     remote_call("queue.load", params, timeout=20)
     snap = build_snapshot()
     if snap.get("state") != "playing":
@@ -517,7 +637,8 @@ def main():
             if len(args) < 2:
                 raise RuntimeError("usage: play-queue <index>")
             ensure_running()
-            remote_call("queue.play", {"index": int(args[1])}, timeout=8)
+            target_idx = int(args[1])
+            remote_call("queue.play", {"index": target_idx}, timeout=8)
             out = build_snapshot()
         elif cmd == "play-next-queue":
             if len(args) < 2:
@@ -533,8 +654,51 @@ def main():
             out = build_snapshot()
         elif cmd == "clear-queue":
             ensure_running()
-            remote_call("queue.clear", {}, timeout=8)
+            snap = run_cliamp(["remote", "state"], timeout=4)
+            player = snap.get("player") if isinstance(snap.get("player"), dict) else {}
+            q_meta = snap.get("queue") if isinstance(snap.get("queue"), dict) else {}
+            state_str = str(player.get("state") or "").lower()
+            q_res = remote_call("queue.list", {"limit": 500}, timeout=5)
+            raw_items = q_res.get("items") or q_res.get("tracks") or []
+            cur_idx = q_meta.get("index")
+            if cur_idx is None:
+                cur_idx = q_res.get("index", -1)
+            cur_idx = int(cur_idx) if cur_idx is not None else -1
+
+            if state_str == "playing" and 0 <= cur_idx < len(raw_items):
+                # Keep the currently playing track uninterrupted; remove all other queued tracks top-down
+                cur_item = raw_items[cur_idx]
+                cur_path = str(cur_item.get("path") or "") if isinstance(cur_item, dict) else ""
+                indices = []
+                for i, item in enumerate(raw_items):
+                    item_idx = int(item.get("index")) if isinstance(item, dict) and item.get("index") is not None else i
+                    if item_idx != cur_idx:
+                        indices.append(item_idx)
+                for rm_idx in sorted(indices, reverse=True):
+                    remote_call("queue.remove", {"index": rm_idx}, timeout=6)
+                save_quickplay_path(cur_path)
+            else:
+                save_quickplay_path("")
+                remote_call("queue.clear", {}, timeout=8)
             out = build_snapshot()
+        elif cmd == "play-playlist-track":
+            if len(args) < 4:
+                raise RuntimeError("usage: play-playlist-track <provider> <playlist_id> <index>")
+            out = play_single_track(
+                args[1],
+                "provider.tracks",
+                {"provider": validate_provider(args[1]), "playlist": str(args[2])},
+                int(args[3]),
+            )
+        elif cmd == "play-album-track":
+            if len(args) < 4:
+                raise RuntimeError("usage: play-album-track <provider> <album_id> <index>")
+            out = play_single_track(
+                args[1],
+                "provider.album_tracks",
+                {"provider": validate_provider(args[1]), "album": str(args[2])},
+                int(args[3]),
+            )
         elif cmd == "enqueue-playlist-track":
             if len(args) < 4:
                 raise RuntimeError("usage: enqueue-playlist-track <provider> <playlist_id> <index> [--next]")
@@ -590,6 +754,8 @@ def main():
             if len(args) < 2:
                 raise RuntimeError("usage: remove-source <provider>")
             pid = validate_provider(args[1])
+            if pid == "queue":
+                raise RuntimeError("Queue cannot be removed")
             ensure_running()
             avail = fetch_available_providers()
             cur = [s for s in load_enabled_sources(avail) if s != pid]
@@ -600,6 +766,21 @@ def main():
             ensure_running()
             avail = fetch_available_providers()
             save_enabled_sources(default_sources_for(avail))
+            out = build_snapshot()
+        elif cmd == "set-sources":
+            ensure_running()
+            avail = fetch_available_providers()
+            avail_set = {p["id"] for p in avail}
+            ordered = []
+            seen = set()
+            for raw_pid in args[1:65]:
+                pid = validate_provider(raw_pid)
+                if (pid == "queue" or pid in avail_set) and pid not in seen:
+                    ordered.append(pid)
+                    seen.add(pid)
+            if "queue" not in seen:
+                ordered.insert(0, "queue")
+            save_enabled_sources(ordered)
             out = build_snapshot()
         elif cmd == "play-playlist":
             if len(args) < 3:

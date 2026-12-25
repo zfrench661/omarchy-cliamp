@@ -7,8 +7,16 @@
   "tooltip.openPopup": "Switch song or playlist (right-click for Cliamp TUI)",
   "tooltip.openTui": "Open Cliamp window",
   "tooltip.shuffle": "Toggle shuffle",
+  "tooltip.shuffleOn": "Shuffle: On",
+  "tooltip.shuffleOff": "Shuffle: Off",
   "tooltip.repeat": "Cycle repeat (%1)",
-  "tooltip.refresh": "Refresh",
+  "tooltip.refresh": "Refresh current list",
+  "tooltip.scrollLeft": "Scroll sources left",
+  "tooltip.scrollRight": "Scroll sources right",
+  "tooltip.sourceTab": "Drag to reorder · Right-click for options",
+  "tooltip.queueTab": "Current queue · Drag to reorder · Right-click to manage sources",
+  "tooltip.playPlaylist": "Play playlist",
+  "tooltip.playAlbum": "Play album",
   "status.ready": "Nothing playing",
   "status.pickPrompt": "Pick a playlist or album below to start playing",
   "status.loading": "Loading…",
@@ -55,5 +63,7 @@
   "toast.sourceAdded": "Added %1",
   "toast.sourceRemoved": "Removed %1",
   "toast.sourceUpdated": "Sources updated",
-  "toast.sourcesReset": "Sources reset to defaults"
+  "toast.sourcesReset": "Sources reset to defaults",
+  "toast.sourcesReordered": "Source order saved",
+  "toast.refreshed": "Refreshed"
 }

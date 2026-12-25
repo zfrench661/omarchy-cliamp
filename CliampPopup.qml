@@ -56,7 +56,7 @@ PopupWindow {
     { id: "cliamp", name: "Cliamp Radio", artists: false, albums: false },
     { id: "ytmusic", name: "YT Music", artists: false, albums: false }
   ]
-  property var enabledSources: ["spotify", "local", "navidrome", "cliamp", "ytmusic"]
+  property var enabledSources: ["queue", "spotify", "local", "navidrome", "cliamp", "ytmusic"]
 
   function providerLabel(pid, fallback) {
     if (pid === "queue") return popup.tr("tab.queue", "Queue")
@@ -81,13 +81,16 @@ PopupWindow {
   }
 
   readonly property var tabModel: {
-    var out = [{ id: "queue", label: popup.tr("tab.queue", "Queue") }]
+    var out = []
     var sources = enabledSources || []
+    var hasQueue = false
     for (var i = 0; i < sources.length; i++) {
       var sid = String(sources[i] || "")
       if (!sid) continue
+      if (sid === "queue") hasQueue = true
       out.push({ id: sid, label: popup.providerLabel(sid, "") })
     }
+    if (!hasQueue) out.unshift({ id: "queue", label: popup.tr("tab.queue", "Queue") })
     return out
   }
 
@@ -97,6 +100,49 @@ PopupWindow {
   property real contextMenuAnchorY: 0
   property var contextMenuItems: []
 
+  // In-card hover tooltip state
+  property Item tipTarget: null
+  property string tipText: ""
+  property bool tipVisible: false
+  property real tipAnchorX: 0
+  property real tipAnchorTopY: 0
+  property real tipAnchorBottomY: 0
+  property bool manualRefreshPending: false
+
+  Timer {
+    id: tipDelayTimer
+    interval: 320
+    repeat: false
+    onTriggered: {
+      if (popup.tipTarget && popup.tipText !== "" && !popup.contextMenuOpen && !tabStrip.dragActive) {
+        popup.tipVisible = true
+      }
+    }
+  }
+
+  function showTip(item, text) {
+    if (!item || !text || popup.contextMenuOpen || tabStrip.dragActive) {
+      hideTip(item)
+      return
+    }
+    var pt = item.mapToItem(card, item.width / 2, 0)
+    tipTarget = item
+    tipText = String(text)
+    tipAnchorX = pt.x
+    tipAnchorTopY = pt.y
+    tipAnchorBottomY = pt.y + item.height
+    if (tipVisible) tipDelayTimer.stop()
+    else tipDelayTimer.restart()
+  }
+
+  function hideTip(item) {
+    if (item && tipTarget && item !== tipTarget) return
+    tipDelayTimer.stop()
+    tipVisible = false
+    tipTarget = null
+    tipText = ""
+  }
+
   function closeContextMenu() {
     contextMenuOpen = false
     contextMenuItems = []
@@ -104,6 +150,7 @@ PopupWindow {
 
   function openContextMenu(sourceItem, localX, localY, items) {
     if (!sourceItem || !items || items.length === 0) return
+    hideTip(null)
     var pt = sourceItem.mapToItem(card, localX, localY)
     contextMenuAnchorX = pt.x
     contextMenuAnchorY = pt.y
@@ -288,8 +335,8 @@ PopupWindow {
         popup.clearQueue()
         break
       case "play-drill-track":
-        if (p.mode === "album") popup.playAlbum(String(p.provider), String(p.id), Number(p.index))
-        else popup.playPlaylist(String(p.provider), String(p.id), Number(p.index))
+        if (p.mode === "album") popup.playAlbumTrack(String(p.provider), String(p.id), Number(p.index))
+        else popup.playPlaylistTrack(String(p.provider), String(p.id), Number(p.index))
         break
       case "enqueue-drill-track":
         if (p.mode === "album") popup.enqueueAlbumTrack(String(p.provider), String(p.id), Number(p.index), String(p.title || ""), !!p.next)
@@ -473,7 +520,9 @@ PopupWindow {
       availableProviders = obj.availableProviders
     }
     if (Array.isArray(obj.enabledSources)) {
-      enabledSources = obj.enabledSources
+      var list = obj.enabledSources.slice()
+      if (list.indexOf("queue") === -1) list.unshift("queue")
+      enabledSources = list
     }
 
     if (activeTab !== "queue" && enabledSources.indexOf(activeTab) === -1) {
@@ -481,8 +530,13 @@ PopupWindow {
       activeTab = "queue"
     }
 
-    if (!tabPickedByUser && activeTab === "queue" && queueItems.length === 0 && enabledSources.length > 0) {
-      selectTab(String(enabledSources[0]), false)
+    if (!tabPickedByUser && activeTab === "queue" && queueItems.length === 0) {
+      for (var i = 0; i < enabledSources.length; i++) {
+        if (enabledSources[i] !== "queue") {
+          selectTab(String(enabledSources[i]), false)
+          break
+        }
+      }
     }
   }
 
@@ -590,6 +644,18 @@ PopupWindow {
     runCtl("action", "play-source", args)
   }
 
+  function playPlaylistTrack(provider, pid, trackIndex) {
+    errorText = ""
+    tabPickedByUser = true
+    runCtl("action", "play-single", ["play-playlist-track", provider, pid, String(trackIndex)])
+  }
+
+  function playAlbumTrack(provider, albumId, trackIndex) {
+    errorText = ""
+    tabPickedByUser = true
+    runCtl("action", "play-single", ["play-album-track", provider, albumId, String(trackIndex)])
+  }
+
   function playQueueIndex(idx) {
     errorText = ""
     runCtl("action", "play-queue", ["play-queue", String(idx)])
@@ -662,8 +728,21 @@ PopupWindow {
     runCtl("action", "reset-sources", ["reset-sources"])
   }
 
+  function reorderSources(fromIdx, toIdx) {
+    var cur = (enabledSources || []).slice()
+    if (cur.indexOf("queue") === -1) cur.unshift("queue")
+    if (fromIdx < 0 || fromIdx >= cur.length || toIdx < 0 || toIdx >= cur.length || fromIdx === toIdx) return
+    var moved = cur.splice(fromIdx, 1)[0]
+    cur.splice(toIdx, 0, moved)
+    enabledSources = cur
+    tabPickedByUser = true
+    errorText = ""
+    runCtl("action", "set-sources", ["set-sources"].concat(cur))
+  }
+
   function refreshCurrent() {
     errorText = ""
+    manualRefreshPending = true
     if (activeTab === "queue") {
       runCtl("snapshot", "snap", ["snapshot"])
     } else if (drillMode === "playlist") {
@@ -700,6 +779,7 @@ PopupWindow {
         try {
           var obj = JSON.parse(raw)
           if (!obj.ok) {
+            popup.manualRefreshPending = false
             popup.errorText = String(obj.error || "Cliamp unavailable")
           } else {
             popup.errorText = ""
@@ -763,6 +843,8 @@ PopupWindow {
                 )
               } else if (tag === "reset-sources") {
                 popup.showToast(popup.tr("toast.sourcesReset", "Sources reset to defaults"))
+              } else if (tag === "set-sources") {
+                popup.showToast(popup.tr("toast.sourcesReordered", "Source order saved"))
               }
             } else if (kind === "playlists") {
               var nextMap = Object.assign({}, popup.playlistsByProvider)
@@ -781,6 +863,10 @@ PopupWindow {
                 popup.drillTracks = Array.isArray(obj.tracks) ? obj.tracks : []
               }
             }
+            if (popup.manualRefreshPending) {
+              popup.manualRefreshPending = false
+              popup.showToast(popup.tr("toast.refreshed", "Refreshed"))
+            }
           }
         } catch (e) {
           popup.errorText = "Couldn't read Cliamp response"
@@ -796,7 +882,10 @@ PopupWindow {
   }
 
   onOpenChanged: {
-    if (!open) closeContextMenu()
+    if (!open) {
+      closeContextMenu()
+      hideTip(null)
+    }
     if (bar) {
       if (open) bar.requestPopout(coordinatorKey)
       else if (bar.activePopout === coordinatorKey) bar.releasePopout(coordinatorKey)
@@ -986,6 +1075,7 @@ PopupWindow {
             LayoutMirroring.childrenInherit: true
 
             Rectangle {
+              id: prevBtn
               width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
               anchors.verticalCenter: parent.verticalCenter
               color: prevBtnArea.containsMouse
@@ -1004,11 +1094,17 @@ PopupWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: popup.runCtl("action", "prev", ["prev"])
+                onEntered: popup.showTip(prevBtn, popup.tr("tooltip.prev", "Previous track"))
+                onExited: popup.hideTip(prevBtn)
+                onClicked: {
+                  popup.hideTip(prevBtn)
+                  popup.runCtl("action", "prev", ["prev"])
+                }
               }
             }
 
             Rectangle {
+              id: playBtn
               width: Commons.Style.space(32); height: Commons.Style.space(32); radius: width / 2
               anchors.verticalCenter: parent.verticalCenter
               color: playBtnArea.containsMouse
@@ -1027,11 +1123,17 @@ PopupWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: popup.runCtl("action", "toggle", ["toggle"])
+                onEntered: popup.showTip(playBtn, popup.isPlaying ? popup.tr("tooltip.pause", "Pause") : popup.tr("tooltip.play", "Play"))
+                onExited: popup.hideTip(playBtn)
+                onClicked: {
+                  popup.hideTip(playBtn)
+                  popup.runCtl("action", "toggle", ["toggle"])
+                }
               }
             }
 
             Rectangle {
+              id: nextBtn
               width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
               anchors.verticalCenter: parent.verticalCenter
               color: nextBtnArea.containsMouse
@@ -1050,7 +1152,12 @@ PopupWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: popup.runCtl("action", "next", ["next"])
+                onEntered: popup.showTip(nextBtn, popup.tr("tooltip.next", "Next track"))
+                onExited: popup.hideTip(nextBtn)
+                onClicked: {
+                  popup.hideTip(nextBtn)
+                  popup.runCtl("action", "next", ["next"])
+                }
               }
             }
 
@@ -1062,6 +1169,7 @@ PopupWindow {
             }
 
             Rectangle {
+              id: tuiBtn
               width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
               anchors.verticalCenter: parent.verticalCenter
               color: tuiBtnArea.containsMouse
@@ -1080,7 +1188,12 @@ PopupWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: popup.openFullTui()
+                onEntered: popup.showTip(tuiBtn, popup.tr("tooltip.openTui", "Open Cliamp window"))
+                onExited: popup.hideTip(tuiBtn)
+                onClicked: {
+                  popup.hideTip(tuiBtn)
+                  popup.openFullTui()
+                }
               }
             }
           }
@@ -1101,6 +1214,69 @@ PopupWindow {
           anchors.bottom: parent.bottom
 
           readonly property bool overflows: tabRow.implicitWidth > tabStrip.width
+
+          // Click-and-drag reorder state for all tabs (including Queue)
+          property bool dragActive: false
+          property int dragSourceIdx: -1
+          property int dragTargetIdx: -1
+          property string dragLabel: ""
+          property real dragWidth: 0
+          property bool dragSelected: false
+          property real dragGhostX: 0
+          property real dragPointerStripX: 0
+
+          function updateDragTarget(stripX) {
+            if (!dragActive) return
+            dragPointerStripX = stripX
+            var minX = tabFlick.x
+            var maxX = Math.max(minX, tabFlick.x + tabFlick.width - dragWidth)
+            dragGhostX = Math.max(minX, Math.min(maxX, stripX - dragWidth * 0.5))
+
+            // Pointer X inside tabRow coordinate space (unshifted item.x values stay stable)
+            var rowCenterX = (stripX - tabFlick.x) + tabFlick.contentX
+            var target = 0
+            for (var i = 0; i < tabRepeater.count; i++) {
+              if (i === dragSourceIdx) continue
+              var it = tabRepeater.itemAt(i)
+              if (!it) continue
+              if (rowCenterX > it.x + it.width * 0.5) target++
+            }
+            var maxTarget = Math.max(0, tabRepeater.count - 1)
+            dragTargetIdx = Math.max(0, Math.min(maxTarget, target))
+          }
+
+          function endDrag(commit) {
+            if (!dragActive) return
+            var fromIdx = dragSourceIdx
+            var toIdx = dragTargetIdx
+            dragActive = false
+            dragSourceIdx = -1
+            dragTargetIdx = -1
+            dragLabel = ""
+            dragWidth = 0
+            dragSelected = false
+            if (commit && fromIdx !== toIdx && fromIdx >= 0 && toIdx >= 0) {
+              popup.reorderSources(fromIdx, toIdx)
+            }
+          }
+
+          Timer {
+            id: dragEdgeScrollTimer
+            interval: 16
+            repeat: true
+            running: tabStrip.dragActive && tabFlick.maxScrollX > 0
+            onTriggered: {
+              var edgeZone = Commons.Style.space(26)
+              var localX = tabStrip.dragPointerStripX - tabFlick.x
+              if (localX < edgeZone && tabFlick.canScrollLeft) {
+                tabFlick.contentX = Math.max(0, tabFlick.contentX - 4)
+                tabStrip.updateDragTarget(tabStrip.dragPointerStripX)
+              } else if (localX > tabFlick.width - edgeZone && tabFlick.canScrollRight) {
+                tabFlick.contentX = Math.min(tabFlick.maxScrollX, tabFlick.contentX + 4)
+                tabStrip.updateDragTarget(tabStrip.dragPointerStripX)
+              }
+            }
+          }
 
           // Right-click empty space in the source bar to add/reset sources
           MouseArea {
@@ -1166,7 +1342,12 @@ PopupWindow {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: tabFlick.canScrollLeft ? Qt.PointingHandCursor : Qt.ArrowCursor
-              onClicked: if (tabFlick.canScrollLeft) tabFlick.scrollBy(-Commons.Style.space(120))
+              onEntered: if (tabFlick.canScrollLeft) popup.showTip(tabScrollLeftBtn, popup.tr("tooltip.scrollLeft", "Scroll sources left"))
+              onExited: popup.hideTip(tabScrollLeftBtn)
+              onClicked: {
+                popup.hideTip(tabScrollLeftBtn)
+                if (tabFlick.canScrollLeft) tabFlick.scrollBy(-Commons.Style.space(120))
+              }
             }
           }
 
@@ -1183,7 +1364,7 @@ PopupWindow {
             boundsBehavior: Flickable.StopAtBounds
             contentWidth: tabRow.implicitWidth
             contentHeight: height
-            interactive: contentWidth > width
+            interactive: contentWidth > width && !tabStrip.dragActive
 
             readonly property real maxScrollX: Math.max(0, contentWidth - width)
             readonly property bool canScrollLeft: contentX > 1
@@ -1227,22 +1408,50 @@ PopupWindow {
               spacing: Commons.Style.space(6)
 
               Repeater {
+                id: tabRepeater
                 model: popup.tabModel
 
                 delegate: Rectangle {
                   id: tabPill
                   required property var modelData
+                  required property int index
                   readonly property bool selected: popup.activeTab === modelData.id
+                  readonly property bool draggable: true
+                  readonly property int sourceIdx: index
+                  readonly property bool isBeingDragged: tabStrip.dragActive && tabStrip.dragSourceIdx === sourceIdx
+                  readonly property real dragShiftX: {
+                    if (!tabStrip.dragActive || isBeingDragged) return 0
+                    var pitch = tabStrip.dragWidth + tabRow.spacing
+                    if (tabStrip.dragSourceIdx < tabStrip.dragTargetIdx) {
+                      if (sourceIdx > tabStrip.dragSourceIdx && sourceIdx <= tabStrip.dragTargetIdx) return -pitch
+                    } else if (tabStrip.dragSourceIdx > tabStrip.dragTargetIdx) {
+                      if (sourceIdx >= tabStrip.dragTargetIdx && sourceIdx < tabStrip.dragSourceIdx) return pitch
+                    }
+                    return 0
+                  }
+
                   width: tabLabel.implicitWidth + Commons.Style.space(20)
                   height: Commons.Style.space(28)
                   radius: Commons.Style.cornerRadius
+                  opacity: isBeingDragged ? 0.25 : 1.0
                   color: selected
                     ? Commons.Color.accent
                     : (tabHover.containsMouse
                         ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
                         : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
 
-                  onSelectedChanged: if (selected) tabFlick.ensureItemVisible(tabPill)
+                  transform: Translate {
+                    x: tabPill.dragShiftX
+                    Behavior on x {
+                      enabled: tabStrip.dragActive
+                      NumberAnimation {
+                        duration: Commons.Style.duration(140)
+                        easing.type: Easing.OutCubic
+                      }
+                    }
+                  }
+
+                  onSelectedChanged: if (selected && !tabStrip.dragActive) tabFlick.ensureItemVisible(tabPill)
 
                   Behavior on color { ColorAnimation { duration: Commons.Style.duration(120) } }
 
@@ -1264,18 +1473,109 @@ PopupWindow {
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: function(mouse) {
+                    preventStealing: true
+                    cursorShape: tabPill.isBeingDragged ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+                    property real pressStripX: 0
+                    property bool leftPressed: false
+                    property bool movedIntoDrag: false
+
+                    onEntered: {
+                      if (tabStrip.dragActive) return
+                      popup.showTip(
+                        tabPill,
+                        modelData.id === "queue"
+                          ? popup.tr("tooltip.queueTab", "Current queue · Drag to reorder · Right-click to manage sources")
+                          : popup.tr("tooltip.sourceTab", "Drag to reorder · Right-click for options")
+                      )
+                    }
+                    onExited: popup.hideTip(tabPill)
+
+                    onPressed: function(mouse) {
+                      popup.hideTip(tabPill)
                       if (mouse.button === Qt.RightButton) {
+                        leftPressed = false
+                        movedIntoDrag = false
                         popup.openSourceContextMenu(tabPill, mouse.x, mouse.y, modelData)
                         return
                       }
-                      popup.selectTab(modelData.id, true)
-                      tabFlick.ensureItemVisible(tabPill)
+                      if (mouse.button === Qt.LeftButton) {
+                        leftPressed = true
+                        movedIntoDrag = false
+                        pressStripX = tabPill.mapToItem(tabStrip, mouse.x, 0).x
+                      }
+                    }
+
+                    onPositionChanged: function(mouse) {
+                      if (!leftPressed) return
+                      var curStripX = tabPill.mapToItem(tabStrip, mouse.x, 0).x
+                      if (!movedIntoDrag && Math.abs(curStripX - pressStripX) >= Commons.Style.space(6)) {
+                        movedIntoDrag = true
+                        popup.closeContextMenu()
+                        popup.hideTip(null)
+                        tabScrollAnim.stop()
+                        tabStrip.dragSourceIdx = tabPill.sourceIdx
+                        tabStrip.dragTargetIdx = tabPill.sourceIdx
+                        tabStrip.dragLabel = tabLabel.text
+                        tabStrip.dragWidth = tabPill.width
+                        tabStrip.dragSelected = tabPill.selected
+                        tabStrip.dragActive = true
+                      }
+                      if (movedIntoDrag) {
+                        tabStrip.updateDragTarget(curStripX)
+                      }
+                    }
+
+                    onReleased: function(mouse) {
+                      if (mouse.button !== Qt.LeftButton) return
+                      var wasDrag = movedIntoDrag
+                      leftPressed = false
+                      movedIntoDrag = false
+                      if (wasDrag) {
+                        tabStrip.endDrag(true)
+                      } else if (containsMouse) {
+                        popup.selectTab(modelData.id, true)
+                        tabFlick.ensureItemVisible(tabPill)
+                      }
+                    }
+
+                    onCanceled: {
+                      var wasDrag = movedIntoDrag
+                      leftPressed = false
+                      movedIntoDrag = false
+                      if (wasDrag) tabStrip.endDrag(false)
                     }
                   }
                 }
               }
+            }
+          }
+
+          // Floating drag ghost pill shown while reordering sources
+          Rectangle {
+            id: dragGhost
+            visible: tabStrip.dragActive
+            z: 30
+            x: tabStrip.dragGhostX
+            anchors.verticalCenter: parent.verticalCenter
+            width: tabStrip.dragWidth
+            height: Commons.Style.space(28)
+            radius: Commons.Style.cornerRadius
+            scale: 1.04
+            color: tabStrip.dragSelected
+              ? Commons.Color.accent
+              : Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.96)
+            border.width: 1
+            border.color: Commons.Color.accent
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: tabStrip.dragLabel
+              color: tabStrip.dragSelected ? Commons.Color.background : Commons.Color.accent
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.bodySmall
+              font.bold: true
             }
           }
 
@@ -1310,7 +1610,12 @@ PopupWindow {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: tabFlick.canScrollRight ? Qt.PointingHandCursor : Qt.ArrowCursor
-              onClicked: if (tabFlick.canScrollRight) tabFlick.scrollBy(Commons.Style.space(120))
+              onEntered: if (tabFlick.canScrollRight) popup.showTip(tabScrollRightBtn, popup.tr("tooltip.scrollRight", "Scroll sources right"))
+              onExited: popup.hideTip(tabScrollRightBtn)
+              onClicked: {
+                popup.hideTip(tabScrollRightBtn)
+                if (tabFlick.canScrollRight) tabFlick.scrollBy(Commons.Style.space(120))
+              }
             }
           }
         }
@@ -1332,6 +1637,7 @@ PopupWindow {
           spacing: Commons.Style.space(6)
 
           Rectangle {
+            id: shuffleBtn
             width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
             color: popup.shuffleOn
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
@@ -1349,11 +1655,17 @@ PopupWindow {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: popup.runCtl("action", "shuffle", ["shuffle"])
+              onEntered: popup.showTip(shuffleBtn, popup.shuffleOn ? popup.tr("tooltip.shuffleOn", "Shuffle: On") : popup.tr("tooltip.shuffleOff", "Shuffle: Off"))
+              onExited: popup.hideTip(shuffleBtn)
+              onClicked: {
+                popup.hideTip(shuffleBtn)
+                popup.runCtl("action", "shuffle", ["shuffle"])
+              }
             }
           }
 
           Rectangle {
+            id: repeatBtn
             width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
             readonly property bool repeatOn: popup.repeatMode.toLowerCase() !== "off"
             color: repeatOn
@@ -1372,29 +1684,52 @@ PopupWindow {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: popup.runCtl("action", "repeat", ["repeat"])
+              onEntered: popup.showTip(repeatBtn, popup.tr("tooltip.repeat", "Cycle repeat (%1)").arg(popup.repeatMode))
+              onExited: popup.hideTip(repeatBtn)
+              onClicked: {
+                popup.hideTip(repeatBtn)
+                popup.runCtl("action", "repeat", ["repeat"])
+              }
             }
           }
 
           Rectangle {
+            id: refreshBtn
             width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
             color: refHover.containsMouse
               ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
               : "transparent"
             Text {
+              id: refreshIcon
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: "\u{F0450}"
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
+              color: (popup.loadingSnap || popup.loadingList)
+                ? Commons.Color.accent
+                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
               font.family: Commons.Style.font.family
               font.pixelSize: Commons.Style.font.bodySmall
+
+              RotationAnimation on rotation {
+                running: (popup.loadingSnap || popup.loadingList) && !Commons.Style.reduceMotion
+                from: 0
+                to: 360
+                duration: Commons.Style.duration(750)
+                loops: Animation.Infinite
+                onRunningChanged: if (!running) refreshIcon.rotation = 0
+              }
             }
             MouseArea {
               id: refHover
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: popup.refreshCurrent()
+              onEntered: popup.showTip(refreshBtn, popup.tr("tooltip.refresh", "Refresh current list"))
+              onExited: popup.hideTip(refreshBtn)
+              onClicked: {
+                popup.hideTip(refreshBtn)
+                popup.refreshCurrent()
+              }
             }
           }
         }
@@ -1654,9 +1989,9 @@ PopupWindow {
                 if (popup.activeTab === "queue") {
                   popup.playQueueIndex(Number(modelData.index))
                 } else if (popup.drillMode === "playlist") {
-                  popup.playPlaylist(popup.drillProvider, popup.drillId, Number(modelData.index))
+                  popup.playPlaylistTrack(popup.drillProvider, popup.drillId, Number(modelData.index))
                 } else if (popup.drillMode === "album") {
-                  popup.playAlbum(popup.drillProvider, popup.drillId, Number(modelData.index))
+                  popup.playAlbumTrack(popup.drillProvider, popup.drillId, Number(modelData.index))
                 } else if (rowKind === "artist") {
                   popup.openArtistAlbums(String(modelData.provider || popup.activeTab), String(modelData.id), String(modelData.name))
                 } else if (rowKind === "album") {
@@ -1681,7 +2016,7 @@ PopupWindow {
                 textFormat: Text.PlainText
                 text: {
                   if (isCurrentTrack) return "\u{F057E}"
-                  if (isTrackRow) return Commons.I18n.formatNumber(Number(modelData.index) + 1)
+                  if (isTrackRow) return Commons.I18n.formatNumber((popup.activeTab === "queue" ? index : Number(modelData.index)) + 1)
                   if (rowKind === "artist") return "\u{F0004}"
                   if (rowKind === "album") return "\u{F0025}"
                   return "\u{F0CB8}"
@@ -1768,6 +2103,7 @@ PopupWindow {
                 }
 
                 Rectangle {
+                  id: quickPlayBtn
                   visible: hasQuickPlay
                   anchors.centerIn: parent
                   width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
@@ -1789,8 +2125,11 @@ PopupWindow {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    onEntered: popup.showTip(quickPlayBtn, rowKind === "album" ? popup.tr("tooltip.playAlbum", "Play album") : popup.tr("tooltip.playPlaylist", "Play playlist"))
+                    onExited: popup.hideTip(quickPlayBtn)
                     onClicked: function(mouse) {
                       mouse.accepted = true
+                      popup.hideTip(quickPlayBtn)
                       if (rowKind === "album") {
                         popup.playAlbum(String(modelData.provider || popup.activeTab), String(modelData.id), 0)
                       } else {
@@ -2019,6 +2358,52 @@ PopupWindow {
             }
           }
         }
+      }
+    }
+
+    // Floating in-card hover tooltip
+    Rectangle {
+      id: hoverTooltip
+      z: 60
+      readonly property real pad: Commons.Style.space(8)
+      readonly property real gap: Commons.Style.space(6)
+      width: Math.min(card.width - pad * 2, hoverTipLabel.implicitWidth + Commons.Style.space(16))
+      height: hoverTipLabel.implicitHeight + Commons.Style.space(8)
+      x: Math.max(pad, Math.min(popup.tipAnchorX - width * 0.5, card.width - width - pad))
+      y: {
+        var above = popup.tipAnchorTopY - height - gap
+        if (above >= pad) return above
+        return Math.min(card.height - height - pad, popup.tipAnchorBottomY + gap)
+      }
+      radius: Math.max(4, Commons.Style.cornerRadius - 2)
+      color: Commons.Color.tooltip.background
+      border.width: 1
+      border.color: Qt.rgba(Commons.Color.tooltip.border.r, Commons.Color.tooltip.border.g, Commons.Color.tooltip.border.b, 0.35)
+      visible: opacity > 0.01
+
+      property real tipShown: popup.tipVisible && popup.tipText !== "" && !popup.contextMenuOpen && !tabStrip.dragActive ? 1 : 0
+      Behavior on tipShown {
+        id: tipAnim
+        NumberAnimation {
+          duration: Commons.Style.duration(tipAnim.targetValue > 0 ? 120 : 80)
+          easing.type: Easing.Bezier
+          easing.bezierCurve: Commons.Style.easeOut
+        }
+      }
+      opacity: tipShown
+      scale: 0.96 + 0.04 * tipShown
+
+      Text {
+        id: hoverTipLabel
+        anchors.centerIn: parent
+        width: Math.min(implicitWidth, card.width - Commons.Style.space(32))
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
+        text: popup.tipText
+        color: Commons.Color.tooltip.text
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.caption
       }
     }
   }

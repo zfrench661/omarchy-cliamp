@@ -44,9 +44,11 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 - **Right-click** the visualizer or track label: open or focus the Cliamp TUI window.
 - **Mouse wheel** on the track label (or vertical bar play button): previous / next track.
 - **Inside the popup**:
-  - Scroll the source tabs left/right with the mouse wheel, trackpad swipe, click-and-drag, or `<` / `>` arrow buttons.
+  - Scroll the source tabs left/right with the mouse wheel, trackpad swipe, or `<` / `>` arrow buttons.
+  - **Click and drag** any tab (including **Queue**) left or right to reorder your bar (order is saved automatically).
   - **Right-click** any source tab (or the source bar) to open a menu to **remove** a source, **add** any provider available in `cliamp` (e.g. Radio, Podcasts, YouTube, Navidrome, Spotify, Local), or **reset** defaults.
-  - **Left-click** a playlist, artist, or album to drill into its tracks, or click its play icon to start immediately.
+  - **Hover** over any control or button (refresh, shuffle, repeat, transport, tabs, quick-play) to see a tooltip.
+  - **Left-click** a song inside a playlist or album to play just that track without dumping the whole list into your queue (use **Play all** or the play icon on a playlist/album to load the whole list).
   - **Right-click** any song in the **Queue** tab for a context menu (**Play now**, **Play next**, **Remove from queue**, **Clear queue**).
   - **Right-click** any song (or playlist/album) in a provider list for a context menu (**Play now**, **Play next**, **Add to queue** / **Add all to queue**).
 - **Toggle via IPC**:
