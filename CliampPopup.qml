@@ -152,6 +152,17 @@ KeyboardPanel {
   function openSourceContextMenu(sourceItem, localX, localY, clickedTab) {
     var items = []
     var agentTarget = "all"
+    if (clickedTab && clickedTab.id === "queue") {
+      items.push({
+        kind: "action",
+        icon: "\u{F0A79}",
+        label: popup.tr("menu.clearQueue", "Clear queue"),
+        danger: true,
+        action: "clear-queue",
+        payload: ({})
+      })
+      items.push({ kind: "separator" })
+    }
     if (clickedTab && clickedTab.id && popup.isServiceConnectable(clickedTab.id)) {
       var sid = popup.canonicalServiceId(clickedTab.id)
       var connected = popup.isServiceConnected(sid)
