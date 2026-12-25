@@ -19,6 +19,9 @@ BarWidget {
   property bool eqRunning: false
   property bool popupOpen: false
   property bool visualizerMenuOpen: false
+  property bool barMenuOpen: false
+  property string savedPopupScale: ""
+  property var uiPrefs: ({})
   property string visualizerPreset: "Rain"
   property var visualizerPresets: Visualizers.FALLBACK_PRESETS
   property var visState: ({ peaks: [] })
@@ -48,31 +51,79 @@ BarWidget {
     directory: Qt.resolvedUrl("i18n")
   }
 
-  readonly property bool opened: popupOpen || visualizerMenuOpen
+  readonly property bool opened: popupOpen || visualizerMenuOpen || barMenuOpen
 
   function open() {
     visualizerMenuOpen = false
+    barMenuOpen = false
     popupOpen = true
   }
 
   function close() {
     popupOpen = false
     visualizerMenuOpen = false
+    barMenuOpen = false
   }
 
   function togglePopup() {
     visualizerMenuOpen = false
+    barMenuOpen = false
     popupOpen = !popupOpen
   }
 
   function toggleVisualizerMenu() {
     popupOpen = false
+    barMenuOpen = false
     visualizerMenuOpen = !visualizerMenuOpen
+  }
+
+  function toggleBarMenu() {
+    popupOpen = false
+    visualizerMenuOpen = false
+    barMenuOpen = !barMenuOpen
+  }
+
+  function setUiPref(key, value) {
+    var k = String(key || "")
+    if (!k) return
+    var next = Object.assign({}, root.uiPrefs || {})
+    next[k] = value
+    root.uiPrefs = next
+    if (k === "popupScale") root.savedPopupScale = String(value || "")
+    var wireVal = (typeof value === "boolean") ? (value ? "true" : "false") : String(value)
+    root.runVisCtl(["set-ui-pref", k, wireVal])
+    Qt.callLater(root.recomputeAvailableWidth)
+  }
+
+  function setPopupScale(preset) {
+    var val = String(preset || "auto").trim().toLowerCase()
+    if (val !== "auto" && val !== "compact" && val !== "normal" && val !== "large") return
+    root.barMenuOpen = false
+    root.setUiPref("popupScale", val)
+  }
+
+  function openSettingsFromBar() {
+    root.barMenuOpen = false
+    root.visualizerMenuOpen = false
+    root.popupOpen = true
+    Qt.callLater(function() {
+      if (root.popupOpen) cliampPopup.openSettings()
+    })
+  }
+
+  function openAccountsFromBar() {
+    root.barMenuOpen = false
+    root.visualizerMenuOpen = false
+    root.popupOpen = true
+    Qt.callLater(function() {
+      if (root.popupOpen) cliampPopup.openServiceSetup("accounts")
+    })
   }
 
   function openFullTui() {
     popupOpen = false
     visualizerMenuOpen = false
+    barMenuOpen = false
     var cmd = "if [ -x \"$HOME/.local/bin/cliamp-open\" ]; then exec \"$HOME/.local/bin/cliamp-open\"; else exec omarchy-launch-tui --title=cliamp cliamp; fi"
     if (root.bar && typeof root.bar.run === "function") {
       root.bar.run(cmd)
@@ -118,8 +169,20 @@ BarWidget {
   readonly property string trackAlbum: activePlayer ? String(activePlayer.trackAlbum || "") : ""
   readonly property string trackArtUrl: activePlayer ? String(activePlayer.trackArtUrl || "") : ""
   readonly property string displayTrack: trackTitle + (trackArtist ? "  ·  " + trackArtist : "")
-  readonly property bool showBarArt: root.setting("showBarArt", true) !== false
-  readonly property string popupScalePreset: String(root.setting("popupScale", "auto") || "auto")
+  readonly property bool showBarArt: (root.uiPrefs && root.uiPrefs.showBarArt !== undefined && root.uiPrefs.showBarArt !== null)
+    ? !!root.uiPrefs.showBarArt
+    : (root.setting("showBarArt", true) !== false)
+  readonly property bool showBarVisualizer: !(root.uiPrefs && root.uiPrefs.showBarVisualizer === false)
+  readonly property bool scrollBarTitle: !(root.uiPrefs && root.uiPrefs.scrollBarTitle === false)
+  readonly property string barWidthPreset: (root.uiPrefs && root.uiPrefs.barWidthPreset)
+    ? String(root.uiPrefs.barWidthPreset)
+    : "auto"
+  readonly property string tabStyle: (root.uiPrefs && root.uiPrefs.tabStyle)
+    ? String(root.uiPrefs.tabStyle)
+    : "icons"
+  readonly property string popupScalePreset: (root.uiPrefs && root.uiPrefs.popupScale && String(root.uiPrefs.popupScale) !== "")
+    ? String(root.uiPrefs.popupScale)
+    : (root.savedPopupScale !== "" ? root.savedPopupScale : String(root.setting("popupScale", "auto") || "auto"))
 
   function requestEqPaint() {
     if (root.vertical) verticalRainCanvas.requestPaint()
@@ -237,6 +300,12 @@ BarWidget {
             if (obj.visualizer && String(obj.visualizer) !== "" && !root.pendingVisArgs) {
               root.visualizerPreset = String(obj.visualizer)
             }
+            if (obj.popupScale && String(obj.popupScale) !== "") {
+              root.savedPopupScale = String(obj.popupScale)
+            }
+            if (obj.uiPrefs && typeof obj.uiPrefs === "object") {
+              root.uiPrefs = obj.uiPrefs
+            }
           }
         } catch (e) {}
       }
@@ -250,14 +319,14 @@ BarWidget {
 
   Process {
     id: eqProc
-    running: root.barVisibleOnScreen && root.visualizerPreset !== "None"
+    running: root.barVisibleOnScreen && root.showBarVisualizer && root.visualizerPreset !== "None"
     command: ["python3", "-u", root.eqScriptPath]
     stdout: SplitParser {
       onRead: function(line) { root.parseFrame(line) }
     }
     onExited: {
       root.eqRunning = false
-      if (root.barVisibleOnScreen && root.visualizerPreset !== "None") restartTimer.restart()
+      if (root.barVisibleOnScreen && root.showBarVisualizer && root.visualizerPreset !== "None") restartTimer.restart()
     }
   }
 
@@ -266,14 +335,20 @@ BarWidget {
     interval: 2000
     repeat: false
     onTriggered: {
-      if (root.barVisibleOnScreen && root.visualizerPreset !== "None" && !eqProc.running) eqProc.running = true
+      if (root.barVisibleOnScreen && root.showBarVisualizer && root.visualizerPreset !== "None" && !eqProc.running) eqProc.running = true
     }
   }
 
   readonly property int verticalPadding: Commons.Style.space(6)
   readonly property var hostWindow: root.QsWindow ? root.QsWindow.window : null
   readonly property real barWindowWidth: (hostWindow && hostWindow.width > 0) ? hostWindow.width : 1920
-  readonly property real configuredMaxTrack: Commons.Style.space(Math.max(80, Math.min(520, Number(root.setting("maxTrackWidth", 220)))))
+  readonly property real configuredMaxTrack: {
+    var p = root.barWidthPreset
+    if (p === "compact") return Commons.Style.space(120)
+    if (p === "medium") return Commons.Style.space(200)
+    if (p === "wide") return Commons.Style.space(320)
+    return Commons.Style.space(Math.max(80, Math.min(520, Number(root.setting("maxTrackWidth", 220)))))
+  }
 
   // Dynamically measured free horizontal budget between this widget's siblings and neighboring bar sections
   property real measuredAvailWidth: 0
@@ -304,10 +379,10 @@ BarWidget {
   readonly property int visColPitch: root.compactBar ? 3 : Math.max(3, Math.round(Commons.Style.space(4)))
   readonly property bool allowBarArt: root.showBarArt && barArt.ready && root.maxWidgetBudget >= Commons.Style.space(185)
   readonly property real fixedChromeWidth: {
-    var visW = root.visCols * root.visColPitch
+    var visW = root.showBarVisualizer ? (root.visCols * root.visColPitch + 1) : 0
     var artW = root.allowBarArt ? barArtSlot.artSize : 0
-    var gaps = root.allowBarArt ? 4 : 3
-    return root.leftPadding + root.rightPadding + visW + 1 + transportRow.implicitWidth + artW + gaps * root.rowSpacing
+    var gaps = (root.showBarVisualizer ? 2 : 0) + (root.allowBarArt ? 2 : 1)
+    return root.leftPadding + root.rightPadding + visW + transportRow.implicitWidth + artW + gaps * root.rowSpacing
   }
   readonly property real maxTrackWidth: {
     var remaining = Math.floor(root.maxWidgetBudget - root.fixedChromeWidth)
@@ -490,7 +565,8 @@ BarWidget {
     // Cliamp live audio visualizer (scales columns smoothly to fit any bar width)
     Canvas {
       id: rainCanvas
-      width: root.visCols * root.visColPitch
+      visible: root.showBarVisualizer
+      width: visible ? (root.visCols * root.visColPitch) : 0
       height: Math.max(Commons.Style.space(16), root.barSize - Commons.Style.space(6))
       anchors.verticalCenter: parent.verticalCenter
       antialiasing: true
@@ -523,7 +599,8 @@ BarWidget {
 
     // Subtle divider between Rain EQ and transport controls
     Rectangle {
-      width: 1
+      visible: root.showBarVisualizer
+      width: visible ? 1 : 0
       height: Commons.Style.space(12)
       anchors.verticalCenter: parent.verticalCenter
       color: Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.18)
@@ -669,8 +746,10 @@ BarWidget {
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: function(mouse) {
-          if (mouse.button === Qt.RightButton) root.openFullTui()
-          else root.togglePopup()
+          if (mouse.button === Qt.RightButton) {
+            if (root.bar) root.bar.hideTooltip(root)
+            root.toggleBarMenu()
+          } else root.togglePopup()
         }
         onEntered: if (root.bar) root.bar.showTooltip(root, root.hasMedia ? root.safeTip(root.displayTrack) : strings.t("tooltip.openPopup"))
         onExited: if (root.bar) root.bar.hideTooltip(root)
@@ -711,6 +790,7 @@ BarWidget {
 
         readonly property bool needsScroll: trackMeasure.implicitWidth > scrollClip.width + 1
         readonly property bool marqueeActive: needsScroll
+          && root.scrollBarTitle
           && root.isPlaying
           && root.barVisibleOnScreen
           && !root.popupOpen
@@ -738,8 +818,10 @@ BarWidget {
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: function(mouse) {
-          if (mouse.button === Qt.RightButton) root.openFullTui()
-          else root.togglePopup()
+          if (mouse.button === Qt.RightButton) {
+            if (root.bar) root.bar.hideTooltip(root)
+            root.toggleBarMenu()
+          } else root.togglePopup()
         }
         onWheel: function(wheel) {
           if (!root.activePlayer) return
@@ -766,8 +848,9 @@ BarWidget {
 
     Canvas {
       id: verticalRainCanvas
+      visible: root.showBarVisualizer
       width: Math.max(Commons.Style.space(16), root.barSize - Commons.Style.space(6))
-      height: Commons.Style.space(22)
+      height: visible ? Commons.Style.space(22) : 0
       anchors.horizontalCenter: parent.horizontalCenter
       antialiasing: true
 
@@ -798,8 +881,9 @@ BarWidget {
     }
 
     Rectangle {
+      visible: root.showBarVisualizer
       width: Commons.Style.space(12)
-      height: 1
+      height: visible ? 1 : 0
       anchors.horizontalCenter: parent.horizontalCenter
       color: Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.18)
     }
@@ -875,6 +959,179 @@ BarWidget {
     function close() { root.visualizerMenuOpen = false }
   }
 
+  QtObject {
+    id: barMenuOwner
+    function close() { root.barMenuOpen = false }
+  }
+
+  // Right-click options menu on the song title (Open Cliamp + Popup window scale presets)
+  PopupCard {
+    id: barOptionsMenu
+    anchorItem: root.vertical ? verticalPlayWrap : (scrollClip.visible ? scrollClip : (barArtSlot.visible ? barArtSlot : root))
+    bar: root.bar
+    owner: barMenuOwner
+    open: root.barMenuOpen
+    padding: Commons.Style.space(8)
+    contentWidth: barOptionsMenu.fittedContentWidth(Commons.Style.space(224))
+    contentHeight: barOptionsMenu.fittedContentHeight(barMenuCol.implicitHeight)
+    borderSpec: Commons.Border.flat(
+      Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42),
+      1
+    )
+
+    Column {
+      id: barMenuCol
+      width: parent.width
+      spacing: Commons.Style.space(3)
+      LayoutMirroring.enabled: Commons.I18n.rightToLeft
+      LayoutMirroring.childrenInherit: true
+
+      // Open Cliamp TUI
+      Rectangle {
+        width: parent.width
+        height: Commons.Style.space(30)
+        radius: Math.max(4, Commons.Style.cornerRadius - 2)
+        color: openTuiArea.containsMouse
+          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+          : "transparent"
+
+        Row {
+          anchors.fill: parent
+          anchors.leftMargin: Commons.Style.space(8)
+          anchors.rightMargin: Commons.Style.space(8)
+          spacing: Commons.Style.space(8)
+
+          Text {
+            width: Commons.Style.space(18)
+            horizontalAlignment: Text.AlignHCenter
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "\u{F018D}"
+            color: openTuiArea.containsMouse
+              ? Commons.Color.accent
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.body
+          }
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: strings.t("menu.openCliamp")
+            color: openTuiArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.bodySmall
+            font.bold: openTuiArea.containsMouse
+          }
+        }
+
+        MouseArea {
+          id: openTuiArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.openFullTui()
+        }
+      }
+
+      // Open Plugin Settings
+      Rectangle {
+        width: parent.width
+        height: Commons.Style.space(30)
+        radius: Math.max(4, Commons.Style.cornerRadius - 2)
+        color: openSetArea.containsMouse
+          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+          : "transparent"
+
+        Row {
+          anchors.fill: parent
+          anchors.leftMargin: Commons.Style.space(8)
+          anchors.rightMargin: Commons.Style.space(8)
+          spacing: Commons.Style.space(8)
+
+          Text {
+            width: Commons.Style.space(18)
+            horizontalAlignment: Text.AlignHCenter
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "\u{F0493}"
+            color: openSetArea.containsMouse
+              ? Commons.Color.accent
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.body
+          }
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: strings.t("menu.settings")
+            color: openSetArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.bodySmall
+            font.bold: openSetArea.containsMouse
+          }
+        }
+
+        MouseArea {
+          id: openSetArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.openSettingsFromBar()
+        }
+      }
+
+      // Quick jump to Accounts & Agent-Assisted Setup
+      Rectangle {
+        width: parent.width
+        height: Commons.Style.space(30)
+        radius: Math.max(4, Commons.Style.cornerRadius - 2)
+        color: openAcctArea.containsMouse
+          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+          : "transparent"
+
+        Row {
+          anchors.fill: parent
+          anchors.leftMargin: Commons.Style.space(8)
+          anchors.rightMargin: Commons.Style.space(8)
+          spacing: Commons.Style.space(8)
+
+          Text {
+            width: Commons.Style.space(18)
+            horizontalAlignment: Text.AlignHCenter
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "\u{F06A9}"
+            color: openAcctArea.containsMouse
+              ? Commons.Color.accent
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.body
+          }
+
+          Text {
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: strings.t("menu.accountsSetup")
+            color: openAcctArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.bodySmall
+            font.bold: openAcctArea.containsMouse
+          }
+        }
+
+        MouseArea {
+          id: openAcctArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.openAccountsFromBar()
+        }
+      }
+    }
+  }
+
   VisualizerMenu {
     id: visualizerMenu
     anchorItem: root.vertical ? verticalRainCanvas : rainCanvas
@@ -896,6 +1153,11 @@ BarWidget {
     strings: strings
     open: root.popupOpen
     popupScale: root.popupScalePreset
+    tabStyle: root.tabStyle
+    showBarArtPref: root.showBarArt
+    showBarVisualizerPref: root.showBarVisualizer
+    scrollBarTitlePref: root.scrollBarTitle
+    barWidthPresetPref: root.barWidthPreset
     mprisTitle: root.popupPlayer ? String(root.popupPlayer.trackTitle || "") : ""
     mprisArtist: root.popupPlayer ? String(root.popupPlayer.trackArtist || "") : ""
     mprisAlbum: root.popupPlayer ? String(root.popupPlayer.trackAlbum || "") : ""

@@ -9,6 +9,11 @@ KeyboardPanel {
 
   property var strings: null
   property string popupScale: "auto"
+  property string tabStyle: "icons"
+  property bool showBarArtPref: true
+  property bool showBarVisualizerPref: true
+  property bool scrollBarTitlePref: true
+  property string barWidthPresetPref: "auto"
 
   // Live fallback info from MPRIS in BarWidget
   property string mprisTitle: ""
@@ -194,6 +199,14 @@ KeyboardPanel {
       danger: false,
       action: "open-service-setup",
       payload: { service: "accounts" }
+    })
+    items.push({
+      kind: "action",
+      icon: "\u{F0493}",
+      label: popup.tr("menu.settings", "Settings…"),
+      danger: false,
+      action: "open-settings",
+      payload: ({})
     })
     items.push({ kind: "separator" })
 
@@ -980,6 +993,9 @@ KeyboardPanel {
       case "open-agent-setup":
         popup.openAgentSetup(String(p.service || "all"))
         break
+      case "open-settings":
+        popup.openSettings()
+        break
     }
   }
 
@@ -1063,6 +1079,29 @@ KeyboardPanel {
       selectedAgentId = String(installedAgents[0].id)
     }
     setupPanelMode = "agent"
+  }
+
+  function openSettings() {
+    closeContextMenu()
+    clearDrill()
+    clearSearch()
+    cancelCreatePlaylist()
+    errorText = ""
+    setupPanelMode = "settings"
+  }
+
+  function updateUiPref(key, value) {
+    if (owner && typeof owner.setUiPref === "function") {
+      owner.setUiPref(key, value)
+    } else {
+      var wireVal = (typeof value === "boolean") ? (value ? "true" : "false") : String(value)
+      runCtl("ui-pref", String(key), ["set-ui-pref", String(key), wireVal])
+    }
+  }
+
+  function clearPluginCache() {
+    errorText = ""
+    runCtl("clear-cache", "clear-cache", ["clear-cache"])
   }
 
   function closeServiceSetup() {
@@ -1789,7 +1828,8 @@ KeyboardPanel {
     if (s === "rss") return "\u{F046B}"
     if (s === "podcast") return "\u{F036C}"
     if (s === "local") return "\u{F1359}"
-    if (s === "radio" || s === "cliamp") return "\u{F043B}"
+    if (s === "cliamp") return "\u{F043B}"
+    if (s === "radio") return "\u{F0439}"
     if (s === "queue") return "\u{F0411}"
     return ""
   }
@@ -1801,7 +1841,8 @@ KeyboardPanel {
     if (s === "navidrome") return "#38BDF8"
     if (s === "rss") return "#F59E0B"
     if (s === "podcast") return "#C084FC"
-    if (s === "radio" || s === "cliamp") return "#FB7185"
+    if (s === "cliamp") return "#2DD4BF"
+    if (s === "radio") return "#FB7185"
     return ""
   }
 
@@ -2114,6 +2155,7 @@ KeyboardPanel {
   function sc(px) {
     return Math.max(1, Math.round(Commons.Style.space(px) * popup.popupScaleFactor))
   }
+  readonly property bool compactPopup: String(popup.popupScale || "auto").toLowerCase() === "compact" || popup.popupScaleFactor <= 0.87
 
   // Sizing: wide pill-capsule panel adapting smoothly to screen resolution, scaling preset, and list length
   readonly property int maxPopupHeight: {
@@ -2129,7 +2171,7 @@ KeyboardPanel {
     return popup.fittedContentWidth(desiredW, capW)
   }
   readonly property int headerHeight: {
-    var h = popup.sc(showProgressBar ? 116 : 94) + Commons.Style.space(32) + popup.sc(10)
+    var h = popup.sc(showProgressBar ? 116 : 94) + popup.sc(34) + popup.sc(10)
     if (inDrillDown) h += Commons.Style.space(34) + popup.sc(10)
     if (showNavSubTabs) h += Commons.Style.space(30) + popup.sc(10)
     if (showSearchBar) h += Commons.Style.space(32) + popup.sc(10)
@@ -2141,7 +2183,7 @@ KeyboardPanel {
   readonly property int listDesiredHeight: {
     var rawH = 0
     if (showingSetupCard) {
-      rawH = activeSetupService === "agent" ? popup.sc(344) : popup.sc(292)
+      rawH = (activeSetupService === "agent" || activeSetupService === "settings") ? popup.sc(344) : popup.sc(292)
     } else {
       var n = currentListModel ? currentListModel.length : 0
       if (n === 0) {
@@ -2286,7 +2328,14 @@ KeyboardPanel {
               popup.errorText = String(obj.error || "Cliamp unavailable")
             } else {
               popup.errorText = ""
-              if (kind === "setup-launch") {
+              if (kind === "clear-cache") {
+                popup.playlistsByProvider = ({})
+                popup.navArtists = null
+                popup.navAlbums = null
+                popup.showToast(popup.tr("toast.cacheCleared", "Playlist & artwork cache cleared"))
+              } else if (kind === "ui-pref") {
+                // Saved via owner or fallback
+              } else if (kind === "setup-launch") {
                 popup.connectingService = false
                 if (tag.indexOf("login:") === 0) {
                   popup.showToast(popup.tr("toast.loginOpened", "Opened sign-in page in browser"))
@@ -2996,10 +3045,10 @@ KeyboardPanel {
         }
       }
 
-      // 2. Scrollable Top Provider Pill Tabs + Shuffle / Repeat / Refresh pills
+      // 2. Scrollable Top Provider Icon Tabs + Shuffle / Repeat / Accounts / Refresh pills
       Item {
         width: parent.width
-        height: Commons.Style.space(32)
+        height: popup.sc(34)
 
         Item {
           id: tabStrip
@@ -3110,8 +3159,8 @@ KeyboardPanel {
           Rectangle {
             id: tabScrollLeftBtn
             visible: tabStrip.overflows
-            width: visible ? Commons.Style.space(22) : 0
-            height: Commons.Style.space(28)
+            width: visible ? popup.sc(22) : 0
+            height: popup.sc(30)
             radius: Commons.Style.cornerRadius
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
@@ -3201,7 +3250,7 @@ KeyboardPanel {
             Row {
               id: tabRow
               anchors.verticalCenter: parent.verticalCenter
-              spacing: Commons.Style.space(6)
+              spacing: popup.sc(6)
 
               Repeater {
                 id: tabRepeater
@@ -3228,9 +3277,12 @@ KeyboardPanel {
 
                   readonly property string tabIcon: popup.sourceIcon(modelData.id)
                   readonly property string tabBrandColor: popup.sourceBrandColor(modelData.id)
+                  readonly property bool iconOnly: (popup.tabStyle !== "labels") && tabIcon !== ""
 
-                  width: tabContentRow.implicitWidth + Commons.Style.space(18)
-                  height: Commons.Style.space(28)
+                  width: iconOnly
+                    ? Math.max(popup.sc(36), tabContentRow.implicitWidth + popup.sc(16))
+                    : (tabContentRow.implicitWidth + popup.sc(18))
+                  height: popup.sc(30)
                   radius: Commons.Style.cornerRadius
                   opacity: isBeingDragged ? 0.25 : 1.0
                   color: selected
@@ -3257,7 +3309,7 @@ KeyboardPanel {
                   Row {
                     id: tabContentRow
                     anchors.centerIn: parent
-                    spacing: Commons.Style.space(5)
+                    spacing: popup.sc(4)
 
                     Text {
                       visible: tabPill.tabIcon !== ""
@@ -3268,21 +3320,24 @@ KeyboardPanel {
                         ? Commons.Color.background
                         : (tabPill.tabBrandColor !== ""
                             ? tabPill.tabBrandColor
-                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72))
+                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78))
                       font.family: Commons.Style.font.family
-                      font.pixelSize: Commons.Style.font.bodySmall + 1
+                      font.pixelSize: Math.max(11, Math.round((Commons.Style.font.body + 2) * popup.popupScaleFactor))
                     }
 
                     Text {
                       id: tabLabel
+                      visible: !tabPill.iconOnly || (modelData.id === "queue" && popup.queueItems.length > 0)
                       anchors.verticalCenter: parent.verticalCenter
                       textFormat: Text.PlainText
-                      text: modelData.id === "queue" && popup.queueItems.length > 0
-                        ? modelData.label + " (" + Commons.I18n.formatNumber(popup.queueItems.length) + ")"
-                        : modelData.label
+                      text: tabPill.iconOnly
+                        ? Commons.I18n.formatNumber(popup.queueItems.length)
+                        : (modelData.id === "queue" && popup.queueItems.length > 0
+                            ? modelData.label + " (" + Commons.I18n.formatNumber(popup.queueItems.length) + ")"
+                            : modelData.label)
                       color: selected ? Commons.Color.background : Commons.Color.popups.text
                       font.family: Commons.Style.font.family
-                      font.pixelSize: Commons.Style.font.bodySmall
+                      font.pixelSize: Math.max(9, Math.round(Commons.Style.font.caption * popup.popupScaleFactor))
                       font.bold: selected
                     }
                   }
@@ -3301,11 +3356,14 @@ KeyboardPanel {
 
                     onEntered: {
                       if (tabStrip.dragActive) return
+                      var baseTip = modelData.id === "queue"
+                        ? popup.tr("tooltip.queueTab", "Current queue · Drag to reorder · Right-click to clear or manage sources")
+                        : popup.tr("tooltip.sourceTab", "Drag to reorder · Right-click for options")
                       popup.showTip(
                         tabPill,
-                        modelData.id === "queue"
-                          ? popup.tr("tooltip.queueTab", "Current queue · Drag to reorder · Right-click to manage sources")
-                          : popup.tr("tooltip.sourceTab", "Drag to reorder · Right-click for options")
+                        tabPill.iconOnly
+                          ? (modelData.label + (modelData.id === "queue" && popup.queueItems.length > 0 ? " (" + Commons.I18n.formatNumber(popup.queueItems.length) + ")" : "") + " · " + baseTip)
+                          : baseTip
                       )
                     }
                     onExited: popup.hideTip(tabPill)
@@ -3335,7 +3393,9 @@ KeyboardPanel {
                         tabScrollAnim.stop()
                         tabStrip.dragSourceIdx = tabPill.sourceIdx
                         tabStrip.dragTargetIdx = tabPill.sourceIdx
-                        tabStrip.dragLabel = (tabPill.tabIcon !== "" ? tabPill.tabIcon + " " : "") + tabLabel.text
+                        tabStrip.dragLabel = tabPill.iconOnly
+                          ? (tabPill.tabIcon + (tabLabel.visible ? " " + tabLabel.text : ""))
+                          : ((tabPill.tabIcon !== "" ? tabPill.tabIcon + " " : "") + tabLabel.text)
                         tabStrip.dragWidth = tabPill.width
                         tabStrip.dragSelected = tabPill.selected
                         tabStrip.dragActive = true
@@ -3378,7 +3438,7 @@ KeyboardPanel {
             x: tabStrip.dragGhostX
             anchors.verticalCenter: parent.verticalCenter
             width: tabStrip.dragWidth
-            height: Commons.Style.space(28)
+            height: popup.sc(30)
             radius: Commons.Style.cornerRadius
             scale: 1.04
             color: tabStrip.dragSelected
@@ -3393,7 +3453,7 @@ KeyboardPanel {
               text: tabStrip.dragLabel
               color: tabStrip.dragSelected ? Commons.Color.background : Commons.Color.accent
               font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.bodySmall
+              font.pixelSize: Math.max(11, Math.round((Commons.Style.font.body + 1) * popup.popupScaleFactor))
               font.bold: true
             }
           }
@@ -3401,8 +3461,8 @@ KeyboardPanel {
           Rectangle {
             id: tabScrollRightBtn
             visible: tabStrip.overflows
-            width: visible ? Commons.Style.space(22) : 0
-            height: Commons.Style.space(28)
+            width: visible ? popup.sc(22) : 0
+            height: popup.sc(30)
             radius: Commons.Style.cornerRadius
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -3453,11 +3513,11 @@ KeyboardPanel {
           id: actionButtonsRow
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          spacing: Commons.Style.space(6)
+          spacing: popup.sc(5)
 
           Rectangle {
             id: shuffleBtn
-            width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
+            width: popup.sc(28); height: popup.sc(28); radius: width / 2
             color: popup.shuffleOn
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
               : (shufHover.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12) : "transparent")
@@ -3467,7 +3527,7 @@ KeyboardPanel {
               text: "\u{F049D}"
               color: popup.shuffleOn ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
               font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.bodySmall
+              font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
             }
             MouseArea {
               id: shufHover
@@ -3485,7 +3545,7 @@ KeyboardPanel {
 
           Rectangle {
             id: repeatBtn
-            width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
+            width: popup.sc(28); height: popup.sc(28); radius: width / 2
             readonly property bool repeatOn: popup.repeatMode.toLowerCase() !== "off"
             color: repeatOn
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
@@ -3496,7 +3556,7 @@ KeyboardPanel {
               text: popup.repeatMode.toLowerCase() === "one" ? "\u{F0458}" : "\u{F0456}"
               color: parent.repeatOn ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
               font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.bodySmall
+              font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
             }
             MouseArea {
               id: repHover
@@ -3514,7 +3574,7 @@ KeyboardPanel {
 
           Rectangle {
             id: accountsBtn
-            width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
+            width: popup.sc(28); height: popup.sc(28); radius: width / 2
             readonly property bool panelActive: popup.setupPanelMode === "accounts" || popup.setupPanelMode === "agent"
             color: panelActive
               ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
@@ -3529,7 +3589,7 @@ KeyboardPanel {
                 ? Commons.Color.accent
                 : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
               font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.bodySmall
+              font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
             }
             Rectangle {
               visible: popup.hasDisconnectedService && !accountsBtn.panelActive
@@ -3568,7 +3628,7 @@ KeyboardPanel {
 
           Rectangle {
             id: refreshBtn
-            width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
+            width: popup.sc(28); height: popup.sc(28); radius: width / 2
             color: refHover.containsMouse
               ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
               : "transparent"
@@ -3581,7 +3641,7 @@ KeyboardPanel {
                 ? Commons.Color.accent
                 : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
               font.family: Commons.Style.font.family
-              font.pixelSize: Commons.Style.font.bodySmall
+              font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
 
               RotationAnimation on rotation {
                 running: (popup.loadingSnap || popup.loadingList) && !Commons.Style.reduceMotion
@@ -4660,12 +4720,14 @@ KeyboardPanel {
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
-                    text: popup.activeSetupService === "agent"
-                      ? "\u{F06A9}"
-                      : (popup.activeSetupService === "accounts"
-                          ? "\u{F0004}"
-                          : (popup.sourceIcon(popup.activeSetupService) || "\u{F0004}"))
-                    color: (popup.activeSetupService === "accounts" || popup.activeSetupService === "agent")
+                    text: popup.activeSetupService === "settings"
+                      ? "\u{F0493}"
+                      : (popup.activeSetupService === "agent"
+                          ? "\u{F06A9}"
+                          : (popup.activeSetupService === "accounts"
+                              ? "\u{F0004}"
+                              : (popup.sourceIcon(popup.activeSetupService) || "\u{F0004}")))
+                    color: (popup.activeSetupService === "settings" || popup.activeSetupService === "accounts" || popup.activeSetupService === "agent")
                       ? Commons.Color.accent
                       : (popup.sourceBrandColor(popup.activeSetupService) || Commons.Color.accent)
                     font.family: Commons.Style.font.family
@@ -4686,6 +4748,7 @@ KeyboardPanel {
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     text: {
+                      if (popup.activeSetupService === "settings") return popup.tr("settings.title", "Cliamp Settings")
                       if (popup.activeSetupService === "agent") return popup.tr("setup.agentTitle", "Agent-Assisted Setup")
                       if (popup.activeSetupService === "accounts") return popup.tr("setup.accountsTitle", "Accounts & Services")
                       if (popup.activeSetupService === "spotify") return popup.tr("setup.spotifyTitle", "Connect Spotify")
@@ -4704,6 +4767,7 @@ KeyboardPanel {
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     text: {
+                      if (popup.activeSetupService === "settings") return popup.tr("settings.sub", "Customize the quickbar and popup for this machine (saved automatically).")
                       if (popup.activeSetupService === "agent") return popup.tr("setup.agentSub", "Let your AI coding agent guide you through connecting Spotify & YouTube Music on a fresh install.")
                       if (popup.activeSetupService === "accounts") return popup.tr("setup.accountsSub", "Sign into your music services to browse playlists, search, and play.")
                       if (popup.activeSetupService === "spotify") return popup.tr("setup.spotifySub", "Sign in with Spotify to browse playlists, search artists & podcasts, and play.")
@@ -5880,6 +5944,272 @@ KeyboardPanel {
                       hoverEnabled: true
                       cursorShape: Qt.PointingHandCursor
                       onClicked: popup.refreshServicesAndReload()
+                    }
+                  }
+                }
+              }
+
+              // --- VIEW 6: Lightweight Per-Machine Settings ---
+              Column {
+                visible: popup.activeSetupService === "settings"
+                width: parent.width
+                spacing: Commons.Style.space(8)
+
+                // Quickbar toggles
+                Repeater {
+                  model: [
+                    { key: "showBarArt", label: popup.tr("settings.showBarArt", "Album art in quickbar"), checked: popup.showBarArtPref },
+                    { key: "showBarVisualizer", label: popup.tr("settings.showBarVisualizer", "Audio visualizer in quickbar"), checked: popup.showBarVisualizerPref },
+                    { key: "scrollBarTitle", label: popup.tr("settings.scrollBarTitle", "Scroll long track titles"), checked: popup.scrollBarTitlePref }
+                  ]
+
+                  delegate: Rectangle {
+                    required property var modelData
+                    width: parent.width
+                    height: Commons.Style.space(34)
+                    radius: Commons.Style.cornerRadius
+                    color: togRowArea.containsMouse
+                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.035)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+
+                    MouseArea {
+                      id: togRowArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.updateUiPref(modelData.key, !modelData.checked)
+                    }
+
+                    Text {
+                      anchors.verticalCenter: parent.verticalCenter
+                      anchors.left: parent.left
+                      anchors.leftMargin: Commons.Style.space(10)
+                      anchors.right: togSwitch.left
+                      anchors.rightMargin: Commons.Style.space(8)
+                      elide: Text.ElideRight
+                      textFormat: Text.PlainText
+                      text: modelData.label
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.bodySmall
+                    }
+
+                    Rectangle {
+                      id: togSwitch
+                      anchors.verticalCenter: parent.verticalCenter
+                      anchors.right: parent.right
+                      anchors.rightMargin: Commons.Style.space(10)
+                      width: Commons.Style.space(34)
+                      height: Commons.Style.space(18)
+                      radius: height / 2
+                      color: modelData.checked
+                        ? Commons.Color.accent
+                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.22)
+                      Behavior on color { ColorAnimation { duration: Commons.Style.duration(120) } }
+
+                      Rectangle {
+                        width: parent.height - Commons.Style.space(4)
+                        height: width
+                        radius: width / 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: modelData.checked ? (parent.width - width - Commons.Style.space(2)) : Commons.Style.space(2)
+                        color: modelData.checked ? Commons.Color.background : Commons.Color.popups.text
+                        Behavior on x { NumberAnimation { duration: Commons.Style.duration(120); easing.type: Easing.OutCubic } }
+                      }
+                    }
+                  }
+                }
+
+                // Segmented pickers: Bar track width, Popup scale, Player tab style
+                Repeater {
+                  model: [
+                    {
+                      key: "barWidthPreset",
+                      label: popup.tr("settings.barWidth", "Bar track width"),
+                      current: popup.barWidthPresetPref,
+                      options: [
+                        { id: "auto", label: popup.tr("scale.auto", "Auto") },
+                        { id: "compact", label: popup.tr("scale.compact", "Compact") },
+                        { id: "medium", label: popup.tr("settings.widthMedium", "Medium") },
+                        { id: "wide", label: popup.tr("settings.widthWide", "Wide") }
+                      ]
+                    },
+                    {
+                      key: "popupScale",
+                      label: popup.tr("menu.popupScaleHeader", "Popup window scale"),
+                      current: String(popup.popupScale || "auto").toLowerCase(),
+                      options: [
+                        { id: "auto", label: popup.tr("scale.auto", "Auto") },
+                        { id: "compact", label: popup.tr("scale.compact", "Compact") },
+                        { id: "normal", label: popup.tr("scale.normal", "Normal") },
+                        { id: "large", label: popup.tr("scale.large", "Large") }
+                      ]
+                    },
+                    {
+                      key: "tabStyle",
+                      label: popup.tr("settings.tabStyle", "Player tab style"),
+                      current: popup.tabStyle,
+                      options: [
+                        { id: "icons", label: popup.tr("settings.tabsIcons", "Icons") },
+                        { id: "labels", label: popup.tr("settings.tabsLabels", "Icons + Names") }
+                      ]
+                    }
+                  ]
+
+                  delegate: Column {
+                    id: segGroup
+                    required property var modelData
+                    width: parent.width
+                    spacing: Commons.Style.space(4)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      text: segGroup.modelData.label
+                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.62)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+
+                    Flow {
+                      width: parent.width
+                      spacing: Commons.Style.space(6)
+
+                      Repeater {
+                        model: segGroup.modelData.options
+                        delegate: Rectangle {
+                          required property var modelData
+                          readonly property bool chosen: segGroup.modelData.current === modelData.id
+                          width: optLbl.implicitWidth + Commons.Style.space(18)
+                          height: Commons.Style.space(26)
+                          radius: Commons.Style.cornerRadius
+                          color: chosen
+                            ? Commons.Color.accent
+                            : (optArea.containsMouse
+                                ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05))
+                          border.width: 1
+                          border.color: chosen
+                            ? Commons.Color.accent
+                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                          Text {
+                            id: optLbl
+                            anchors.centerIn: parent
+                            textFormat: Text.PlainText
+                            text: modelData.label
+                            color: chosen ? Commons.Color.background : Commons.Color.popups.text
+                            font.family: Commons.Style.font.family
+                            font.pixelSize: Commons.Style.font.caption
+                            font.bold: chosen
+                          }
+
+                          MouseArea {
+                            id: optArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: popup.updateUiPref(segGroup.modelData.key, modelData.id)
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+
+                // Footer actions: Accounts, Agent Setup & Clear Cache
+                Flow {
+                  width: parent.width
+                  spacing: Commons.Style.space(8)
+                  topPadding: Commons.Style.space(4)
+
+                  Rectangle {
+                    width: setAcctsLbl.implicitWidth + Commons.Style.space(16)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: setAcctsArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+                    border.width: 1
+                    border.color: setAcctsArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: setAcctsLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F0004}  " + popup.tr("setup.accountsTitle", "Accounts & Services")
+                      color: Commons.Color.popups.text
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: setAcctsArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openServiceSetup("accounts")
+                    }
+                  }
+
+                  Rectangle {
+                    width: setAgentLbl.implicitWidth + Commons.Style.space(16)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: setAgentArea.containsMouse
+                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.26)
+                      : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.14)
+                    border.width: 1
+                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+
+                    Text {
+                      id: setAgentLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
+                      color: Commons.Color.accent
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                      font.bold: true
+                    }
+                    MouseArea {
+                      id: setAgentArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openAgentSetup("all")
+                    }
+                  }
+
+                  Rectangle {
+                    width: clearCacheLbl.implicitWidth + Commons.Style.space(16)
+                    height: Commons.Style.space(28)
+                    radius: Commons.Style.cornerRadius
+                    color: clearCacheArea.containsMouse
+                      ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.22)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    border.width: 1
+                    border.color: clearCacheArea.containsMouse
+                      ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.55)
+                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+
+                    Text {
+                      id: clearCacheLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F0A79}  " + popup.tr("settings.clearCache", "Clear cache")
+                      color: clearCacheArea.containsMouse ? Commons.Color.urgent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
+                      font.family: Commons.Style.font.family
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: clearCacheArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.clearPluginCache()
                     }
                   }
                 }

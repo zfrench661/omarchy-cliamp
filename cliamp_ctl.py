@@ -32,6 +32,10 @@ STATE_DIR = os.path.join(
 SOURCES_FILE = os.path.join(STATE_DIR, "cliamp-sources.json")
 QUICKPLAY_FILE = os.path.join(STATE_DIR, "cliamp-quickplay.json")
 VISUALIZER_FILE = os.path.join(STATE_DIR, "cliamp-visualizer.json")
+UI_PREFS_FILE = os.path.join(STATE_DIR, "cliamp-ui-prefs.json")
+VALID_POPUP_SCALES = ("auto", "compact", "normal", "large")
+VALID_BAR_WIDTH_PRESETS = ("auto", "compact", "medium", "wide")
+VALID_TAB_STYLES = ("icons", "labels")
 PODCASTS_FILE = os.path.join(STATE_DIR, "cliamp-podcasts.json")
 YT_PLAYLISTS_FILE = os.path.join(STATE_DIR, "cliamp-yt-playlists.json")
 HIDDEN_FILE = os.path.join(STATE_DIR, "cliamp-hidden.json")
@@ -858,6 +862,111 @@ def save_visualizer_name(name):
         os.replace(tmp, VISUALIZER_FILE)
     except OSError:
         pass
+
+
+def load_ui_prefs():
+    prefs = {
+        "popupScale": "",
+        "showBarArt": None,
+        "showBarVisualizer": True,
+        "scrollBarTitle": True,
+        "barWidthPreset": "auto",
+        "tabStyle": "icons",
+    }
+    if os.path.isfile(UI_PREFS_FILE):
+        try:
+            with open(UI_PREFS_FILE, "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict):
+                ps = str(data.get("popupScale") or "").strip().lower()
+                if ps in VALID_POPUP_SCALES:
+                    prefs["popupScale"] = ps
+                if isinstance(data.get("showBarArt"), bool):
+                    prefs["showBarArt"] = data["showBarArt"]
+                if isinstance(data.get("showBarVisualizer"), bool):
+                    prefs["showBarVisualizer"] = data["showBarVisualizer"]
+                if isinstance(data.get("scrollBarTitle"), bool):
+                    prefs["scrollBarTitle"] = data["scrollBarTitle"]
+                bw = str(data.get("barWidthPreset") or "").strip().lower()
+                if bw in VALID_BAR_WIDTH_PRESETS:
+                    prefs["barWidthPreset"] = bw
+                ts = str(data.get("tabStyle") or "").strip().lower()
+                if ts in VALID_TAB_STYLES:
+                    prefs["tabStyle"] = ts
+        except (OSError, ValueError):
+            pass
+    return prefs
+
+
+def parse_bool_arg(val):
+    if isinstance(val, bool):
+        return val
+    s = str(val or "").strip().lower()
+    if s in ("true", "1", "yes", "on"):
+        return True
+    if s in ("false", "0", "no", "off"):
+        return False
+    raise RuntimeError(f"Invalid boolean value: {val}")
+
+
+def save_ui_pref(key, raw_value):
+    k = str(key or "").strip()
+    prefs = load_ui_prefs()
+    if k == "popupScale":
+        val = str(raw_value or "").strip().lower()
+        if val not in VALID_POPUP_SCALES:
+            raise RuntimeError(f"Invalid popupScale: {raw_value}")
+        prefs["popupScale"] = val
+    elif k in ("showBarArt", "showBarVisualizer", "scrollBarTitle"):
+        prefs[k] = parse_bool_arg(raw_value)
+    elif k == "barWidthPreset":
+        val = str(raw_value or "").strip().lower()
+        if val not in VALID_BAR_WIDTH_PRESETS:
+            raise RuntimeError(f"Invalid barWidthPreset: {raw_value}")
+        prefs["barWidthPreset"] = val
+    elif k == "tabStyle":
+        val = str(raw_value or "").strip().lower()
+        if val not in VALID_TAB_STYLES:
+            raise RuntimeError(f"Invalid tabStyle: {raw_value}")
+        prefs["tabStyle"] = val
+    else:
+        raise RuntimeError(f"Unsupported preference key: {key}")
+
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    to_write = {pk: pv for pk, pv in prefs.items() if pv is not None and pv != ""}
+    tmp = UI_PREFS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(to_write, fh, indent=2)
+    os.replace(tmp, UI_PREFS_FILE)
+    return {"ok": True, "uiPrefs": prefs, "popupScale": prefs["popupScale"]}
+
+
+def load_popup_scale():
+    return load_ui_prefs().get("popupScale", "")
+
+
+def save_popup_scale(scale):
+    return save_ui_pref("popupScale", scale)
+
+
+def clear_all_caches():
+    removed = 0
+    if os.path.isdir(CACHE_DIR):
+        for fname in os.listdir(CACHE_DIR):
+            fpath = os.path.join(CACHE_DIR, fname)
+            if os.path.isfile(fpath) and fname.endswith(".json"):
+                try:
+                    os.remove(fpath)
+                    removed += 1
+                except OSError:
+                    pass
+    if os.path.isfile(PLAYLIST_ART_FILE):
+        try:
+            os.remove(PLAYLIST_ART_FILE)
+            removed += 1
+        except OSError:
+            pass
+    return {"ok": True, "clearedFiles": removed}
 
 
 def load_saved_podcasts():
@@ -2442,6 +2551,7 @@ def build_snapshot():
         "installedBrowsers": installed_browsers,
         "installedAgents": installed_agents,
         "agentPrompts": agent_prompts,
+        "uiPrefs": load_ui_prefs(),
     }
 
 
@@ -4568,7 +4678,18 @@ def main():
             out = build_snapshot()
         elif cmd == "visualizers":
             active, names = fetch_visualizers()
-            out = {"ok": True, "visualizer": active, "visualizers": names}
+            prefs = load_ui_prefs()
+            out = {"ok": True, "visualizer": active, "visualizers": names, "popupScale": prefs.get("popupScale", ""), "uiPrefs": prefs}
+        elif cmd == "set-popup-scale":
+            if len(args) < 2:
+                raise RuntimeError("usage: set-popup-scale <auto|compact|normal|large>")
+            out = save_popup_scale(args[1])
+        elif cmd == "set-ui-pref":
+            if len(args) < 3:
+                raise RuntimeError("usage: set-ui-pref <key> <value>")
+            out = save_ui_pref(args[1], args[2])
+        elif cmd == "clear-cache":
+            out = clear_all_caches()
         elif cmd == "set-visualizer":
             if len(args) < 2:
                 raise RuntimeError("usage: set-visualizer <name>")

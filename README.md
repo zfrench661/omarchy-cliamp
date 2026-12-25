@@ -44,7 +44,7 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 
 - **Left-click** the visualizer or track label: open/close the Cliamp switcher popup.
 - **Right-click** the visualizer: open the **Visualizer preset dropdown** with miniature graphic previews for all 45 Cliamp presets (hover any preset to animate its preview, click to switch live).
-- **Right-click** the track label: open or focus the Cliamp TUI window.
+- **Right-click** the track label (or bar album art): open the bar options menu to **Open Cliamp**, open **Settings…** (toggle bar album art, audio visualizer, track marquee scrolling, bar track width, popup window scale, player tab icons vs labels, and clear cache — saved per machine), or jump to **Accounts & Services…**.
 - **Scroll or middle-click** on the visualizer: quick-cycle through all 45 Cliamp visualizer presets live (syncs with Cliamp).
 - **Mouse wheel** on the track label (or vertical bar play button): previous / next track.
 - **Inside the popup**:
