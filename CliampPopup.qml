@@ -287,6 +287,65 @@ KeyboardPanel {
         action: "enqueue-search-track",
         payload: { provider: sProv, query: popup.searchQuery, index: sIdx, title: sTitle, next: false }
       })
+      if (popup.activeTab === "podcast") {
+        var sPodId = String(rowData.id || "")
+        items.push({ kind: "separator" })
+        if (sPodId !== "" && popup.isPodcastSaved(sPodId)) {
+          items.push({
+            kind: "action",
+            icon: "\u{F0156}",
+            label: popup.tr("menu.removePodcast", "Remove from Podcasts"),
+            danger: true,
+            action: "remove-podcast",
+            payload: { id: sPodId, title: sTitle }
+          })
+        } else {
+          items.push({
+            kind: "action",
+            icon: "\u{F0415}",
+            label: popup.tr("menu.addPodcast", "Add to Podcasts"),
+            danger: false,
+            action: "add-podcast",
+            payload: { query: popup.searchQuery, index: sIdx, title: sTitle }
+          })
+        }
+      }
+    } else if (popup.activeTab === "podcast" && !popup.searchActive && !popup.inDrillDown && rowKind === "track") {
+      var spId = String(rowData.id || "")
+      var spTitle = String(rowData.title || rowData.name || "")
+      items.push({
+        kind: "action",
+        icon: "\u{F040A}",
+        label: popup.tr("menu.playNow", "Play now"),
+        danger: false,
+        action: "play-saved-podcast",
+        payload: { id: spId }
+      })
+      items.push({
+        kind: "action",
+        icon: "\u{F04AC}",
+        label: popup.tr("menu.playNext", "Play next"),
+        danger: false,
+        action: "enqueue-saved-podcast",
+        payload: { id: spId, title: spTitle, next: true }
+      })
+      items.push({
+        kind: "action",
+        icon: "\u{F0415}",
+        label: popup.tr("menu.addToQueue", "Add to queue"),
+        danger: false,
+        action: "enqueue-saved-podcast",
+        payload: { id: spId, title: spTitle, next: false }
+      })
+      items.push({ kind: "separator" })
+      items.push({
+        kind: "action",
+        icon: "\u{F0156}",
+        label: popup.tr("menu.removePodcast", "Remove from Podcasts"),
+        danger: true,
+        action: "remove-podcast",
+        payload: { id: spId, title: spTitle }
+      })
     } else if (rowKind === "playlist" || rowKind === "album") {
       var prov = String(rowData.provider || popup.activeTab)
       var cid = String(rowData.id || "")
@@ -315,6 +374,39 @@ KeyboardPanel {
         action: "enqueue-collection",
         payload: { rowKind: rowKind, provider: prov, id: cid, name: cname }
       })
+      if (popup.activeTab === "podcast" && !popup.inDrillDown) {
+        items.push({ kind: "separator" })
+        if (popup.searchActive) {
+          if (cid !== "" && popup.isPodcastSaved(cid)) {
+            items.push({
+              kind: "action",
+              icon: "\u{F0156}",
+              label: popup.tr("menu.removePodcast", "Remove from Podcasts"),
+              danger: true,
+              action: "remove-podcast",
+              payload: { id: cid, title: cname }
+            })
+          } else {
+            items.push({
+              kind: "action",
+              icon: "\u{F0415}",
+              label: popup.tr("menu.addPodcast", "Add to Podcasts"),
+              danger: false,
+              action: "add-podcast",
+              payload: { query: popup.searchQuery, index: Number(rowData.index), title: cname }
+            })
+          }
+        } else {
+          items.push({
+            kind: "action",
+            icon: "\u{F0156}",
+            label: popup.tr("menu.removePodcast", "Remove from Podcasts"),
+            danger: true,
+            action: "remove-podcast",
+            payload: { id: cid, title: cname }
+          })
+        }
+      }
     } else if (rowKind === "artist") {
       items.push({
         kind: "action",
@@ -359,6 +451,18 @@ KeyboardPanel {
         break
       case "enqueue-search-track":
         popup.enqueueSearchTrack(String(p.provider), String(p.query), Number(p.index), String(p.title || ""), !!p.next)
+        break
+      case "add-podcast":
+        popup.addSavedPodcast(String(p.query), Number(p.index), String(p.title || ""))
+        break
+      case "remove-podcast":
+        popup.removeSavedPodcast(String(p.id), String(p.title || ""))
+        break
+      case "play-saved-podcast":
+        popup.playSavedPodcast(String(p.id))
+        break
+      case "enqueue-saved-podcast":
+        popup.enqueueSavedPodcast(String(p.id), String(p.title || ""), !!p.next)
         break
       case "open-collection":
         if (p.rowKind === "album") popup.openAlbumTracks(String(p.provider), String(p.id), String(p.name), popup.drillMode === "artist")
@@ -661,6 +765,42 @@ KeyboardPanel {
     errorText = ""
     pendingToastTitle = String(title || "")
     var args = ["enqueue-search-track", provider, query, String(trackIndex)]
+    if (playNext) args.push("--next")
+    runCtl("action", playNext ? "enqueue-next" : "enqueue-track", args)
+  }
+
+  function isPodcastSaved(podcastId) {
+    var pid = String(podcastId || "")
+    if (!pid) return false
+    var saved = playlistsByProvider["podcast"] || []
+    for (var i = 0; i < saved.length; i++) {
+      if (saved[i] && String(saved[i].id || "") === pid) return true
+    }
+    return false
+  }
+
+  function addSavedPodcast(query, trackIndex, title) {
+    errorText = ""
+    pendingToastTitle = String(title || "")
+    runCtl("playlists", "podcast-add", ["add-podcast", query, String(trackIndex)])
+  }
+
+  function removeSavedPodcast(podcastId, title) {
+    errorText = ""
+    pendingToastTitle = String(title || "")
+    runCtl("playlists", "podcast-remove", ["remove-podcast", podcastId])
+  }
+
+  function playSavedPodcast(podcastId) {
+    errorText = ""
+    tabPickedByUser = true
+    runCtl("action", "play-single", ["play-saved-podcast", podcastId])
+  }
+
+  function enqueueSavedPodcast(podcastId, title, playNext) {
+    errorText = ""
+    pendingToastTitle = String(title || "")
+    var args = ["enqueue-saved-podcast", podcastId]
     if (playNext) args.push("--next")
     runCtl("action", playNext ? "enqueue-next" : "enqueue-track", args)
   }
@@ -1027,8 +1167,26 @@ KeyboardPanel {
                 }
               } else if (kind === "playlists") {
                 var nextMap = Object.assign({}, popup.playlistsByProvider)
-                nextMap[tag] = Array.isArray(obj.playlists) ? obj.playlists : []
+                var provKey = (tag === "podcast-add" || tag === "podcast-remove") ? "podcast" : tag
+                nextMap[provKey] = Array.isArray(obj.playlists) ? obj.playlists : []
                 popup.playlistsByProvider = nextMap
+                if (tag === "podcast-add") {
+                  var addedPod = String(obj.addedTitle || popup.pendingToastTitle || "")
+                  popup.pendingToastTitle = ""
+                  popup.showToast(
+                    addedPod !== ""
+                      ? popup.tr("toast.podcastAddedNamed", "Saved \"%1\"").arg(addedPod)
+                      : popup.tr("toast.podcastAdded", "Saved to Podcasts")
+                  )
+                } else if (tag === "podcast-remove") {
+                  var removedPod = String(obj.removedTitle || popup.pendingToastTitle || "")
+                  popup.pendingToastTitle = ""
+                  popup.showToast(
+                    removedPod !== ""
+                      ? popup.tr("toast.podcastRemovedNamed", "Removed \"%1\"").arg(removedPod)
+                      : popup.tr("toast.podcastRemoved", "Removed from Podcasts")
+                  )
+                }
               } else if (kind === "artists") {
                 popup.navArtists = Array.isArray(obj.artists) ? obj.artists : []
               } else if (kind === "albums") {
@@ -2269,6 +2427,7 @@ KeyboardPanel {
             if (popup.loadingSnap || popup.loadingList) return popup.tr("status.loading", "Loading…")
             if (popup.searchActive && !popup.inDrillDown) return popup.tr("status.noResults", "No results for \"%1\"").arg(popup.searchQuery)
             if (popup.activeTab === "queue") return popup.tr("status.emptyQueue", "Queue is empty")
+            if (popup.activeTab === "podcast" && !popup.inDrillDown) return popup.tr("status.emptyPodcasts", "No podcasts saved — search above to find and add shows or episodes")
             if (popup.currentRowKind === "artist") return popup.tr("status.emptyArtists", "No artists found")
             if (popup.currentRowKind === "album") return popup.tr("status.emptyAlbums", "No albums found")
             if (popup.currentRowKind === "track") return popup.tr("status.emptyTracks", "No tracks found")
@@ -2292,11 +2451,13 @@ KeyboardPanel {
             required property var modelData
             required property int index
 
-            readonly property string rowKind: (popup.searchActive && !popup.inDrillDown)
-              ? String(modelData.kind || "track")
+            readonly property string rowKind: ((popup.searchActive || popup.activeTab === "podcast") && !popup.inDrillDown && modelData && modelData.kind)
+              ? String(modelData.kind)
               : popup.currentRowKind
             readonly property bool isTrackRow: rowKind === "track"
             readonly property bool hasQuickPlay: rowKind === "playlist" || rowKind === "album"
+            readonly property bool hasPodcastSave: popup.activeTab === "podcast" && popup.searchActive && !popup.inDrillDown
+            readonly property bool podcastSaved: hasPodcastSave && popup.isPodcastSaved(String(modelData.id || ""))
             readonly property bool isCurrentTrack: popup.activeTab === "queue" && Number(modelData.index) === popup.currentIndex
             readonly property string rowArtUrl: String(modelData.artUrl || "")
             readonly property bool showRowArt: rowArtUrl !== "" && !(isTrackRow && popup.drillMode === "album")
@@ -2331,6 +2492,8 @@ KeyboardPanel {
                   popup.playAlbumTrack(popup.drillProvider, popup.drillId, Number(modelData.index))
                 } else if (popup.searchActive && rowKind === "track") {
                   popup.playSearchTrack(popup.searchProvider || popup.activeTab, popup.searchQuery, Number(modelData.index))
+                } else if (popup.activeTab === "podcast" && rowKind === "track") {
+                  popup.playSavedPodcast(String(modelData.id || ""))
                 } else if (rowKind === "artist") {
                   popup.openArtistAlbums(String(modelData.provider || popup.activeTab), String(modelData.id), String(modelData.name))
                 } else if (rowKind === "album") {
@@ -2456,23 +2619,78 @@ KeyboardPanel {
                 }
               }
 
-              // Right slot: duration (track), quick Play pill (playlist/album), or chevron (artist)
+              // Right slot: duration (track), quick Play pill (playlist/album), optional Save button (podcast search), or chevron (artist)
               Item {
                 id: rightSlot
-                width: isTrackRow ? Math.max(Commons.Style.space(36), durText.implicitWidth) : Commons.Style.space(30)
+                width: {
+                  if (hasPodcastSave) {
+                    if (isTrackRow) return Math.max(Commons.Style.space(36), durText.implicitWidth) + Commons.Style.space(34)
+                    return Commons.Style.space(62)
+                  }
+                  return isTrackRow ? Math.max(Commons.Style.space(36), durText.implicitWidth) : Commons.Style.space(30)
+                }
                 height: Commons.Style.space(28)
                 anchors.verticalCenter: parent.verticalCenter
 
                 Text {
                   id: durText
                   visible: isTrackRow
-                  anchors.right: parent.right
+                  anchors.right: hasPodcastSave ? podSaveBtn.left : parent.right
+                  anchors.rightMargin: hasPodcastSave ? Commons.Style.space(8) : 0
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: isTrackRow ? String(modelData.duration || "") : ""
                   color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.52)
                   font.family: Commons.Style.font.family
                   font.pixelSize: Commons.Style.font.caption
+                }
+
+                Rectangle {
+                  id: podSaveBtn
+                  visible: hasPodcastSave
+                  anchors.right: hasQuickPlay ? quickPlayBtn.left : parent.right
+                  anchors.rightMargin: hasQuickPlay ? Commons.Style.space(6) : 0
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
+                  color: podcastSaved
+                    ? (podSaveArea.containsMouse
+                        ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.24)
+                        : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22))
+                    : (podSaveArea.containsMouse
+                        ? Commons.Color.accent
+                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10))
+
+                  Text {
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: podcastSaved ? "\u{F012C}" : "\u{F0415}"
+                    color: podcastSaved
+                      ? (podSaveArea.containsMouse ? Commons.Color.urgent : Commons.Color.accent)
+                      : (podSaveArea.containsMouse ? Commons.Color.background : Commons.Color.popups.text)
+                    font.family: Commons.Style.font.family
+                    font.pixelSize: Commons.Style.font.bodySmall
+                  }
+
+                  MouseArea {
+                    id: podSaveArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: popup.showTip(
+                      podSaveBtn,
+                      podcastSaved
+                        ? popup.tr("tooltip.removePodcast", "Remove from Podcasts")
+                        : popup.tr("tooltip.addPodcast", "Add to Podcasts")
+                    )
+                    onExited: popup.hideTip(podSaveBtn)
+                    onClicked: function(mouse) {
+                      mouse.accepted = true
+                      popup.hideTip(podSaveBtn)
+                      var label = isTrackRow ? String(modelData.title || "") : String(modelData.name || "")
+                      if (podcastSaved) popup.removeSavedPodcast(String(modelData.id || ""), label)
+                      else popup.addSavedPodcast(popup.searchQuery, Number(modelData.index), label)
+                    }
+                  }
                 }
 
                 Text {
@@ -2488,7 +2706,8 @@ KeyboardPanel {
                 Rectangle {
                   id: quickPlayBtn
                   visible: hasQuickPlay
-                  anchors.centerIn: parent
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
                   width: Commons.Style.space(28); height: Commons.Style.space(28); radius: width / 2
                   color: quickPlayArea.containsMouse
                     ? Commons.Color.accent

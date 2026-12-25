@@ -23,6 +23,7 @@ STATE_DIR = os.path.join(
 SOURCES_FILE = os.path.join(STATE_DIR, "cliamp-sources.json")
 QUICKPLAY_FILE = os.path.join(STATE_DIR, "cliamp-quickplay.json")
 VISUALIZER_FILE = os.path.join(STATE_DIR, "cliamp-visualizer.json")
+PODCASTS_FILE = os.path.join(STATE_DIR, "cliamp-podcasts.json")
 
 PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 VISUALIZER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}$")
@@ -192,6 +193,136 @@ def save_visualizer_name(name):
         os.replace(tmp, VISUALIZER_FILE)
     except OSError:
         pass
+
+
+def load_saved_podcasts():
+    if not os.path.isfile(PODCASTS_FILE):
+        return []
+    try:
+        with open(PODCASTS_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        raw = data.get("items") if isinstance(data, dict) else data
+        if not isinstance(raw, list):
+            return []
+        out = []
+        seen = set()
+        for entry in raw[:200]:
+            if not isinstance(entry, dict):
+                continue
+            pid = str(entry.get("id") or "").strip()
+            if not pid or pid in seen:
+                continue
+            seen.add(pid)
+            out.append(entry)
+        return out
+    except (OSError, ValueError):
+        return []
+
+
+def save_saved_podcasts(items):
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    tmp = PODCASTS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump({"items": items[:200]}, fh, indent=2)
+    os.replace(tmp, PODCASTS_FILE)
+
+
+def public_podcast_items(saved):
+    out = []
+    for entry in saved:
+        out.append({k: v for k, v in entry.items() if k != "raw"})
+    return out
+
+
+def add_saved_podcast(query, track_index):
+    q = clean(query, 120)
+    raw = load_search_raw_item("podcast", q, int(track_index))
+    meta = raw.get("provider_meta") if isinstance(raw.get("provider_meta"), dict) else {}
+    path = str(raw.get("path") or "")
+    kind_raw = str(meta.get("kind") or "").strip().lower()
+    title = clean(raw.get("title") or raw.get("name") or os.path.basename(path), 100)
+    artist = clean(raw.get("artist") or "", 70)
+    album = clean(raw.get("album") or "", 80)
+    art_url = clean_art_url(raw.get("album_art_url") or raw.get("cover_art_url") or "") or youtube_thumb_url(path)
+    is_spotify_ep = ":episode:" in path or ":show:" in path or kind_raw in ("episode", "show")
+
+    if kind_raw == "album" or (not is_spotify_ep and meta.get("albumID")):
+        pid = str(meta.get("albumID") or path)[:200]
+        if not pid or not title:
+            raise RuntimeError("Invalid podcast show")
+        entry = {
+            "kind": "album",
+            "id": pid,
+            "name": title,
+            "artist": artist,
+            "year": 0,
+            "count": -1,
+            "artUrl": art_url,
+            "provider": "podcast",
+            "source": "podcast",
+        }
+    else:
+        pid = path[:300]
+        if not pid or not title:
+            raise RuntimeError("Invalid podcast episode")
+        display_artist = artist or album
+        if is_spotify_ep:
+            display_artist = f"{display_artist} · Spotify" if display_artist else "Spotify Podcast"
+        entry = {
+            "kind": "track",
+            "id": pid,
+            "title": title,
+            "name": title,
+            "artist": display_artist,
+            "album": album,
+            "artUrl": art_url,
+            "duration": fmt_dur(raw.get("duration") or raw.get("duration_secs")),
+            "provider": "spotify" if is_spotify_ep else "podcast",
+            "source": "spotify" if is_spotify_ep else "podcast",
+            "raw": strip_track_index(raw),
+        }
+
+    saved = load_saved_podcasts()
+    if not any(x.get("id") == entry["id"] for x in saved):
+        saved.insert(0, entry)
+        save_saved_podcasts(saved)
+    return {
+        "ok": True,
+        "provider": "podcast",
+        "playlists": public_podcast_items(saved),
+        "addedTitle": title,
+        "podcastId": entry["id"],
+    }
+
+
+def remove_saved_podcast(podcast_id):
+    pid = str(podcast_id or "").strip()
+    if not pid:
+        raise RuntimeError("Missing podcast id")
+    saved = load_saved_podcasts()
+    removed_title = ""
+    kept = []
+    for entry in saved:
+        if str(entry.get("id") or "") == pid:
+            removed_title = str(entry.get("name") or entry.get("title") or "")
+        else:
+            kept.append(entry)
+    save_saved_podcasts(kept)
+    return {
+        "ok": True,
+        "provider": "podcast",
+        "playlists": public_podcast_items(kept),
+        "removedTitle": removed_title,
+        "podcastId": pid,
+    }
+
+
+def find_saved_podcast_raw(podcast_id):
+    pid = str(podcast_id or "").strip()
+    for entry in load_saved_podcasts():
+        if str(entry.get("id") or "") == pid and isinstance(entry.get("raw"), dict):
+            return entry["raw"]
+    raise RuntimeError("Saved podcast episode not found")
 
 
 def fetch_visualizers():
@@ -545,6 +676,9 @@ def save_cache(name, ttl, payload):
 
 def fetch_playlists(provider, refresh=False):
     provider = validate_provider(provider)
+    if provider == "podcast":
+        return {"ok": True, "provider": "podcast", "playlists": public_podcast_items(load_saved_podcasts())}
+
     ttl = CACHE_TTL.get(provider, 60)
     cached = load_cache(f"playlists-{provider}", ttl, refresh)
     if cached is not None:
@@ -553,13 +687,6 @@ def fetch_playlists(provider, refresh=False):
     ensure_running()
     res = remote_call("provider.playlists", {"provider": provider, "limit": 200}, timeout=15)
     raw = res.get("items") or res.get("playlists") or []
-    if provider == "podcast" and not raw:
-        try:
-            remote_call("provider.catalog", {"provider": "podcast", "limit": 25}, timeout=15)
-            res = remote_call("provider.playlists", {"provider": provider, "limit": 200}, timeout=15)
-            raw = res.get("items") or res.get("playlists") or []
-        except Exception:
-            pass
     items = []
     for p in raw[:200]:
         if not isinstance(p, dict):
@@ -784,6 +911,7 @@ def normalize_search_items(raw_items, provider):
             out.append({
                 "kind": "track",
                 "index": idx,
+                "id": path[:300],
                 "title": title or f"Track {idx + 1}",
                 "artist": display_artist,
                 "album": album,
@@ -1047,6 +1175,24 @@ def main():
             ensure_running()
             raw = load_search_raw_item(prov, q, int(args[3]))
             out = enqueue_raw_track(raw, play_next=("--next" in args[4:]))
+        elif cmd == "add-podcast":
+            if len(args) < 3:
+                raise RuntimeError("usage: add-podcast <query> <index>")
+            out = add_saved_podcast(args[1], int(args[2]))
+        elif cmd == "remove-podcast":
+            if len(args) < 2:
+                raise RuntimeError("usage: remove-podcast <podcast_id>")
+            out = remove_saved_podcast(args[1])
+        elif cmd == "play-saved-podcast":
+            if len(args) < 2:
+                raise RuntimeError("usage: play-saved-podcast <podcast_id>")
+            ensure_running()
+            out = play_raw_track(find_saved_podcast_raw(args[1]))
+        elif cmd == "enqueue-saved-podcast":
+            if len(args) < 2:
+                raise RuntimeError("usage: enqueue-saved-podcast <podcast_id> [--next]")
+            ensure_running()
+            out = enqueue_raw_track(find_saved_podcast_raw(args[1]), play_next=("--next" in args[2:]))
         elif cmd == "play-queue":
             if len(args) < 2:
                 raise RuntimeError("usage: play-queue <index>")
