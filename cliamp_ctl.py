@@ -3,6 +3,7 @@
 
 import concurrent.futures
 import hashlib
+import ipaddress
 import importlib.util
 import json
 import os
@@ -88,6 +89,139 @@ UI_PREFS_FILE = os.path.join(STATE_DIR, "cliamp-ui-prefs.json")
 VALID_POPUP_SCALES = ("auto", "compact", "normal", "large")
 VALID_BAR_WIDTH_PRESETS = ("auto", "compact", "medium", "wide")
 VALID_TAB_STYLES = ("icons", "labels")
+ALLOWED_THEME_IDS: tuple[str, ...] = ("default", "tui")
+DEFAULT_HOTKEY = "SUPER + SHIFT + M"
+ALLOWED_HOTKEY_MODS = ("SUPER", "CTRL", "ALT", "SHIFT")
+HOTKEY_KEY_RE = re.compile(r"^[A-Za-z0-9_]{1,24}$")
+HOTKEY_TOGGLE_CMD = "omarchy-shell -q shell toggle io.github.zfrench661.cliamp"
+SHELL_CONFIG_FILE = os.path.join(HOME, ".config", "omarchy", "shell.json")
+
+
+def detect_main_monitor() -> str:
+    """Resolve the primary/main display name for multi-monitor shortcut routing."""
+    hyprctl = find_executable_path(("hyprctl",))
+    monitors = []
+    if hyprctl:
+        try:
+            raw = subprocess.check_output(
+                [hyprctl, "monitors", "-j"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=2,
+            )
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                monitors = [m for m in parsed if isinstance(m, dict) and m.get("name")]
+        except Exception:
+            monitors = []
+    if not monitors:
+        return ""
+
+    # 1. Prefer the first active monitor explicitly configured for the bar in shell.json
+    if os.path.isfile(SHELL_CONFIG_FILE):
+        try:
+            with open(SHELL_CONFIG_FILE, "r", encoding="utf-8") as fh:
+                scfg = json.load(fh)
+            bar_cfg = scfg.get("bar") if isinstance(scfg, dict) else None
+            pref_list = bar_cfg.get("monitors") if isinstance(bar_cfg, dict) else None
+            if isinstance(pref_list, list) and pref_list:
+                wanted = [str(x).strip() for x in pref_list if str(x).strip()]
+                for w in wanted:
+                    for m in monitors:
+                        if str(m.get("name") or "") == w or str(m.get("description") or "") == w:
+                            return str(m["name"])
+        except (OSError, ValueError):
+            pass
+
+    # 2. Otherwise pick the primary monitor at origin (0, 0), or lowest Hyprland id
+    for m in monitors:
+        if int(m.get("x") or 0) == 0 and int(m.get("y") or 0) == 0:
+            return str(m["name"])
+    monitors.sort(key=lambda m: int(m.get("id") if m.get("id") is not None else 999))
+    return str(monitors[0]["name"])
+
+
+def validate_theme_id(raw_id: object, allowed_ids: set[str] | tuple[str, ...]) -> str:
+    if isinstance(raw_id, str) and raw_id in allowed_ids:
+        return raw_id
+    return "default"
+
+
+def normalize_hotkey(raw_value: object, strict: bool = False) -> str:
+    if not isinstance(raw_value, str):
+        if strict:
+            raise RuntimeError("Invalid shortcut")
+        return DEFAULT_HOTKEY
+    parts = [p.strip() for p in raw_value.split("+") if p.strip()]
+    if not parts:
+        if strict:
+            raise RuntimeError("Shortcut cannot be empty")
+        return DEFAULT_HOTKEY
+    mods = []
+    key = ""
+    for part in parts:
+        upper = part.upper()
+        if upper in ("SUPER", "META", "WIN", "MOD4"):
+            if "SUPER" not in mods:
+                mods.append("SUPER")
+        elif upper in ("CTRL", "CONTROL"):
+            if "CTRL" not in mods:
+                mods.append("CTRL")
+        elif upper in ("ALT", "MOD1"):
+            if "ALT" not in mods:
+                mods.append("ALT")
+        elif upper in ("SHIFT", "SHIFT_L", "LSHIFT", "LEFTSHIFT"):
+            if "SHIFT" not in mods:
+                mods.append("SHIFT")
+        else:
+            if key != "":
+                if strict:
+                    raise RuntimeError("Shortcut may only include one main key")
+                return DEFAULT_HOTKEY
+            if not HOTKEY_KEY_RE.match(part):
+                if strict:
+                    raise RuntimeError(f"Unsupported key: {part}")
+                return DEFAULT_HOTKEY
+            key = part.upper() if len(part) == 1 else part
+    if not key:
+        if strict:
+            raise RuntimeError("Shortcut must include a main key")
+        return DEFAULT_HOTKEY
+    ordered_mods = [m for m in ALLOWED_HOTKEY_MODS if m in mods]
+    return " + ".join(ordered_mods + [key])
+
+
+def _run_hypr_eval(lua_code: str) -> bool:
+    hyprctl = find_executable_path(("hyprctl",))
+    if not hyprctl:
+        return False
+    try:
+        res = subprocess.run(
+            [hyprctl, "eval", lua_code],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+            check=False,
+        )
+        return res.returncode == 0
+    except OSError:
+        return False
+
+
+def apply_hypr_hotkey(enabled: bool, hotkey: str, prev_bound: str = "") -> str:
+    """Apply or remove the plugin's runtime Hyprland keybinding safely."""
+    clean_prev = normalize_hotkey(prev_bound, strict=False) if prev_bound else ""
+    clean_new = normalize_hotkey(hotkey, strict=False)
+    if clean_prev and (not enabled or clean_prev != clean_new):
+        _run_hypr_eval(f'hl.unbind("{clean_prev}")')
+    if not enabled:
+        return ""
+    lua = (
+        f'hl.unbind("{clean_new}"); '
+        f'hl.bind("{clean_new}", hl.dsp.exec_cmd("{HOTKEY_TOGGLE_CMD}"), '
+        f'{{ description = "Toggle Cliamp" }})'
+    )
+    return clean_new if _run_hypr_eval(lua) else ""
 PODCASTS_FILE = os.path.join(STATE_DIR, "cliamp-podcasts.json")
 YT_PLAYLISTS_FILE = os.path.join(STATE_DIR, "cliamp-yt-playlists.json")
 HIDDEN_FILE = os.path.join(STATE_DIR, "cliamp-hidden.json")
@@ -666,6 +800,17 @@ def connect_navidrome_account(url, user, password):
         or parsed.fragment
     ):
         raise RuntimeError("Enter a valid server URL (e.g. https://music.example.com)")
+    if parsed.scheme == "http":
+        host = parsed.hostname.lower().strip("[]")
+        is_local = host == "localhost" or host.endswith(".localhost")
+        if not is_local:
+            try:
+                ip = ipaddress.ip_address(host)
+                is_local = ip.is_loopback or ip.is_private
+            except ValueError:
+                is_local = False
+        if not is_local:
+            raise RuntimeError("Use https:// for non-LAN Navidrome servers")
     if not uname:
         raise RuntimeError("Username cannot be empty")
     if not pwd:
@@ -933,9 +1078,14 @@ def load_ui_prefs():
         "popupScale": "",
         "showBarArt": None,
         "showBarVisualizer": True,
+        "showPopupVisualizer": False,
         "scrollBarTitle": True,
         "barWidthPreset": "auto",
         "tabStyle": "icons",
+        "theme": "default",
+        "hotkeyEnabled": False,
+        "hotkey": DEFAULT_HOTKEY,
+        "boundHotkey": "",
     }
     if os.path.isfile(UI_PREFS_FILE):
         try:
@@ -949,6 +1099,8 @@ def load_ui_prefs():
                     prefs["showBarArt"] = data["showBarArt"]
                 if isinstance(data.get("showBarVisualizer"), bool):
                     prefs["showBarVisualizer"] = data["showBarVisualizer"]
+                if isinstance(data.get("showPopupVisualizer"), bool):
+                    prefs["showPopupVisualizer"] = data["showPopupVisualizer"]
                 if isinstance(data.get("scrollBarTitle"), bool):
                     prefs["scrollBarTitle"] = data["scrollBarTitle"]
                 bw = str(data.get("barWidthPreset") or "").strip().lower()
@@ -957,6 +1109,13 @@ def load_ui_prefs():
                 ts = str(data.get("tabStyle") or "").strip().lower()
                 if ts in VALID_TAB_STYLES:
                     prefs["tabStyle"] = ts
+                prefs["theme"] = validate_theme_id(data.get("theme"), ALLOWED_THEME_IDS)
+                if isinstance(data.get("hotkeyEnabled"), bool):
+                    prefs["hotkeyEnabled"] = data["hotkeyEnabled"]
+                if isinstance(data.get("hotkey"), str) and data.get("hotkey").strip():
+                    prefs["hotkey"] = normalize_hotkey(data.get("hotkey"), strict=False)
+                if isinstance(data.get("boundHotkey"), str) and data.get("boundHotkey").strip():
+                    prefs["boundHotkey"] = normalize_hotkey(data.get("boundHotkey"), strict=False)
         except (OSError, ValueError):
             pass
     return prefs
@@ -981,7 +1140,7 @@ def save_ui_pref(key, raw_value):
         if val not in VALID_POPUP_SCALES:
             raise RuntimeError(f"Invalid popupScale: {raw_value}")
         prefs["popupScale"] = val
-    elif k in ("showBarArt", "showBarVisualizer", "scrollBarTitle"):
+    elif k in ("showBarArt", "showBarVisualizer", "showPopupVisualizer", "scrollBarTitle"):
         prefs[k] = parse_bool_arg(raw_value)
     elif k == "barWidthPreset":
         val = str(raw_value or "").strip().lower()
@@ -993,12 +1152,38 @@ def save_ui_pref(key, raw_value):
         if val not in VALID_TAB_STYLES:
             raise RuntimeError(f"Invalid tabStyle: {raw_value}")
         prefs["tabStyle"] = val
+    elif k == "theme":
+        if not isinstance(raw_value, str) or raw_value not in ALLOWED_THEME_IDS:
+            raise RuntimeError(f"Invalid theme: {raw_value}")
+        prefs["theme"] = validate_theme_id(raw_value, ALLOWED_THEME_IDS)
+    elif k == "hotkeyEnabled":
+        enabled = parse_bool_arg(raw_value)
+        prev_bound = prefs.get("boundHotkey", "")
+        prefs["hotkeyEnabled"] = enabled
+        prefs["boundHotkey"] = apply_hypr_hotkey(enabled, prefs["hotkey"], prev_bound)
+    elif k == "hotkey":
+        new_hk = normalize_hotkey(raw_value, strict=True)
+        prev_bound = prefs.get("boundHotkey", "")
+        prefs["hotkey"] = new_hk
+        if prefs.get("hotkeyEnabled"):
+            prefs["boundHotkey"] = apply_hypr_hotkey(True, new_hk, prev_bound)
     else:
         raise RuntimeError(f"Unsupported preference key: {key}")
 
     to_write = {pk: pv for pk, pv in prefs.items() if pv is not None and pv != ""}
     atomic_write_json(UI_PREFS_FILE, to_write, indent=2)
     return {"ok": True, "uiPrefs": prefs, "popupScale": prefs["popupScale"]}
+
+
+def sync_saved_hotkey():
+    prefs = load_ui_prefs()
+    if prefs.get("hotkeyEnabled"):
+        bound = apply_hypr_hotkey(True, prefs["hotkey"], prefs.get("boundHotkey", ""))
+        if bound != prefs.get("boundHotkey", ""):
+            prefs["boundHotkey"] = bound
+            to_write = {pk: pv for pk, pv in prefs.items() if pv is not None and pv != ""}
+            atomic_write_json(UI_PREFS_FILE, to_write, indent=2)
+    return {"ok": True, "uiPrefs": prefs, "mainMonitor": detect_main_monitor()}
 
 
 def load_popup_scale():
@@ -4744,7 +4929,15 @@ def main():
         elif cmd == "visualizers":
             active, names = fetch_visualizers()
             prefs = load_ui_prefs()
-            out = {"ok": True, "visualizer": active, "visualizers": names, "popupScale": prefs.get("popupScale", ""), "uiPrefs": prefs}
+            if prefs.get("hotkeyEnabled"):
+                bound = apply_hypr_hotkey(True, prefs["hotkey"], prefs.get("boundHotkey", ""))
+                if bound != prefs.get("boundHotkey", ""):
+                    prefs["boundHotkey"] = bound
+                    to_write = {pk: pv for pk, pv in prefs.items() if pv is not None and pv != ""}
+                    atomic_write_json(UI_PREFS_FILE, to_write, indent=2)
+            out = {"ok": True, "visualizer": active, "visualizers": names, "popupScale": prefs.get("popupScale", ""), "uiPrefs": prefs, "mainMonitor": detect_main_monitor()}
+        elif cmd == "sync-hotkey":
+            out = sync_saved_hotkey()
         elif cmd == "set-popup-scale":
             if len(args) < 2:
                 raise RuntimeError("usage: set-popup-scale <auto|compact|normal|large>")

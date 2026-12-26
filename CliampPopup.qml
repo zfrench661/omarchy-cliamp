@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
 import qs.Ui
+import "Visualizers.js" as Visualizers
 
 KeyboardPanel {
   id: popup
@@ -12,8 +13,163 @@ KeyboardPanel {
   property string tabStyle: "icons"
   property bool showBarArtPref: false
   property bool showBarVisualizerPref: true
+  property bool showPopupVisualizerPref: false
   property bool scrollBarTitlePref: true
+  property bool hotkeyEnabledPref: false
+  property string hotkeyComboPref: "SUPER + SHIFT + M"
+  property bool recordingHotkey: false
   property string barWidthPresetPref: "auto"
+
+  function qtKeyToHyprKey(key) {
+    if (key >= Qt.Key_A && key <= Qt.Key_Z) return String.fromCharCode(65 + (key - Qt.Key_A))
+    if (key >= Qt.Key_0 && key <= Qt.Key_9) return String.fromCharCode(48 + (key - Qt.Key_0))
+    if (key >= Qt.Key_F1 && key <= Qt.Key_F12) return "F" + String(1 + (key - Qt.Key_F1))
+    var map = ({})
+    map[Qt.Key_Space] = "Space"
+    map[Qt.Key_Tab] = "Tab"
+    map[Qt.Key_Backtab] = "Tab"
+    map[Qt.Key_Return] = "Return"
+    map[Qt.Key_Enter] = "Return"
+    map[Qt.Key_Backspace] = "BackSpace"
+    map[Qt.Key_Delete] = "Delete"
+    map[Qt.Key_Insert] = "Insert"
+    map[Qt.Key_Home] = "Home"
+    map[Qt.Key_End] = "End"
+    map[Qt.Key_PageUp] = "Page_Up"
+    map[Qt.Key_PageDown] = "Page_Down"
+    map[Qt.Key_Up] = "Up"
+    map[Qt.Key_Down] = "Down"
+    map[Qt.Key_Left] = "Left"
+    map[Qt.Key_Right] = "Right"
+    map[Qt.Key_Minus] = "minus"
+    map[Qt.Key_Equal] = "equal"
+    map[Qt.Key_BracketLeft] = "bracketleft"
+    map[Qt.Key_BracketRight] = "bracketright"
+    map[Qt.Key_Semicolon] = "semicolon"
+    map[Qt.Key_Apostrophe] = "apostrophe"
+    map[Qt.Key_QuoteLeft] = "grave"
+    map[Qt.Key_Comma] = "comma"
+    map[Qt.Key_Period] = "period"
+    map[Qt.Key_Slash] = "slash"
+    map[Qt.Key_Backslash] = "backslash"
+    map[Qt.Key_Print] = "Print"
+    map[Qt.Key_Exclam] = "1"
+    map[Qt.Key_At] = "2"
+    map[Qt.Key_NumberSign] = "3"
+    map[Qt.Key_Dollar] = "4"
+    map[Qt.Key_Percent] = "5"
+    map[Qt.Key_AsciiCircum] = "6"
+    map[Qt.Key_Ampersand] = "7"
+    map[Qt.Key_Asterisk] = "8"
+    map[Qt.Key_ParenLeft] = "9"
+    map[Qt.Key_ParenRight] = "0"
+    map[Qt.Key_Underscore] = "minus"
+    map[Qt.Key_Plus] = "equal"
+    map[Qt.Key_BraceLeft] = "bracketleft"
+    map[Qt.Key_BraceRight] = "bracketright"
+    map[Qt.Key_Colon] = "semicolon"
+    map[Qt.Key_QuoteDbl] = "apostrophe"
+    map[Qt.Key_AsciiTilde] = "grave"
+    map[Qt.Key_Less] = "comma"
+    map[Qt.Key_Greater] = "period"
+    map[Qt.Key_Question] = "slash"
+    map[Qt.Key_Bar] = "backslash"
+    return map[key] || ""
+  }
+
+  function captureHotkeyEvent(event) {
+    if (!popup.recordingHotkey) return false
+    var k = event.key
+    if (k === Qt.Key_Escape) {
+      popup.recordingHotkey = false
+      event.accepted = true
+      return true
+    }
+    if (k === Qt.Key_Shift || k === Qt.Key_Control || k === Qt.Key_Alt || k === Qt.Key_Meta
+        || k === Qt.Key_Super_L || k === Qt.Key_Super_R || k === Qt.Key_AltGr) {
+      event.accepted = true
+      return true
+    }
+    var keyName = popup.qtKeyToHyprKey(k)
+    if (keyName === "") {
+      event.accepted = true
+      return true
+    }
+    var mods = []
+    if (event.modifiers & Qt.MetaModifier) mods.push("SUPER")
+    if (event.modifiers & Qt.ControlModifier) mods.push("CTRL")
+    if (event.modifiers & Qt.AltModifier) mods.push("ALT")
+    if (event.modifiers & Qt.ShiftModifier) mods.push("SHIFT")
+    var combo = mods.concat([keyName]).join(" + ")
+    popup.recordingHotkey = false
+    popup.updateUiPref("hotkey", combo)
+    popup.showToast(combo)
+    event.accepted = true
+    return true
+  }
+  property string themeId: "default"
+  property var themesMap: ({})
+  property var visBars: []
+  property real visEnergy: 0
+  property int visFrame: 0
+  property string visPreset: "Rain"
+  property var popupVisState: ({ peaks: [] })
+  property var headerVisState: ({ peaks: [] })
+
+  function resolveThemeId(rawId, themesMap) {
+    if (typeof rawId === "string" && themesMap && Object.prototype.hasOwnProperty.call(themesMap, rawId)) {
+      return rawId
+    }
+    return "default"
+  }
+
+  readonly property string resolvedThemeId: popup.resolveThemeId(popup.themeId, popup.themesMap)
+  readonly property bool isTuiTheme: popup.resolvedThemeId === "tui"
+  readonly property bool showPopupVisualizer: popup.showPopupVisualizerPref
+  readonly property string effectiveVisPreset: (popup.visPreset && popup.visPreset !== "None") ? popup.visPreset : "Rain"
+  readonly property var activeTheme: (popup.themesMap && Object.prototype.hasOwnProperty.call(popup.themesMap, popup.resolvedThemeId))
+    ? popup.themesMap[popup.resolvedThemeId]
+    : null
+  readonly property bool tCustom: popup.isTuiTheme && popup.activeTheme !== null
+  readonly property color tBg: popup.tCustom ? Commons.Color.background : Commons.Color.popups.background
+  readonly property color tSurface: popup.tCustom
+    ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.035)
+    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.055)
+  readonly property color tRowSurface: popup.tCustom
+    ? "transparent"
+    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04)
+  readonly property color tBorder: popup.tCustom
+    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42)
+    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+  readonly property color tText: Commons.Color.popups.text
+  readonly property color tTextMuted: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.58)
+  readonly property color tAccent: Commons.Color.accent
+  readonly property color tOnAccent: Commons.Color.background
+  readonly property string tFont: popup.tCustom
+    ? String(popup.activeTheme.fontFamily || "JetBrainsMono Nerd Font")
+    : Commons.Style.font.family
+  readonly property int tRadius: popup.tCustom ? Math.max(0, Number(popup.activeTheme.radius || 0)) : Commons.Style.cornerRadius
+  readonly property int tBorderWidth: popup.tCustom ? Math.max(0, Number(popup.activeTheme.borderWidth || 1)) : 1
+
+  function requestPopupVisPaint() {
+    if (!popup.open) return
+    if (popup.showPopupVisualizer) {
+      if (typeof popupVisCanvas !== "undefined" && popupVisCanvas) popupVisCanvas.requestPaint()
+      if (!popup.isTuiTheme && typeof headerVisCanvas !== "undefined" && headerVisCanvas) headerVisCanvas.requestPaint()
+    }
+    if (popup.isTuiTheme) {
+      if (typeof tuiDeckVisCanvas !== "undefined" && tuiDeckVisCanvas) tuiDeckVisCanvas.requestPaint()
+    }
+  }
+
+  onVisFrameChanged: requestPopupVisPaint()
+  onShowPopupVisualizerChanged: requestPopupVisPaint()
+  onIsTuiThemeChanged: requestPopupVisPaint()
+  onVisPresetChanged: {
+    popup.popupVisState = ({ peaks: [] })
+    popup.headerVisState = ({ peaks: [] })
+    requestPopupVisPaint()
+  }
 
   // Live fallback info from MPRIS in BarWidget
   property string mprisTitle: ""
@@ -42,6 +198,7 @@ KeyboardPanel {
   property string artFetchStdoutBuf: ""
 
   function resolveArtUrl(rawUrl) {
+    if (popup.isTuiTheme) return ""
     var u = String(rawUrl || "").trim()
     if (u === "") return ""
     var map = popup.resolvedArtMap
@@ -80,6 +237,201 @@ KeyboardPanel {
   property bool seekingDrag: false
   property real seekPreviewPos: 0
   property int progressTickCount: 0
+  property int kbIndex: 0
+  property bool kbPlayAllFocused: false
+
+  readonly property bool hasPlayAllHeader: !popup.showingSetupCard && (popup.drillMode === "playlist" || popup.drillMode === "album")
+
+  function clampKbIndex() {
+    var list = popup.currentListModel || []
+    if (!popup.hasPlayAllHeader) popup.kbPlayAllFocused = false
+    if (list.length === 0) {
+      popup.kbIndex = -1
+      return
+    }
+    if (popup.kbIndex < 0) popup.kbIndex = 0
+    else if (popup.kbIndex >= list.length) popup.kbIndex = list.length - 1
+  }
+
+  function moveKbCursor(delta) {
+    var list = popup.currentListModel || []
+    if (popup.kbPlayAllFocused) {
+      if (delta > 0 && list.length > 0) {
+        popup.kbPlayAllFocused = false
+        popup.kbIndex = 0
+        if (typeof listView !== "undefined" && listView) {
+          kbScrollAnim.stop()
+          kbScrollAnim.to = 0
+          kbScrollAnim.start()
+        }
+      }
+      return
+    }
+    if (delta < 0 && popup.hasPlayAllHeader && (popup.kbIndex <= 0 || list.length === 0)) {
+      popup.kbPlayAllFocused = true
+      if (typeof listView !== "undefined" && listView) {
+        kbScrollAnim.stop()
+        kbScrollAnim.to = 0
+        kbScrollAnim.start()
+      }
+      return
+    }
+    if (list.length === 0) {
+      popup.kbIndex = -1
+      return
+    }
+    var cur = popup.kbIndex
+    if (cur < 0 || cur >= list.length) cur = delta > 0 ? -1 : list.length
+    var next = Math.max(0, Math.min(list.length - 1, cur + delta))
+    popup.kbIndex = next
+    if (typeof listView !== "undefined" && listView && listView.height > 0) {
+      var pitch = listContainer.rowPitch
+      var rowTop = next * pitch
+      var rowBottom = rowTop + pitch
+      var maxY = Math.max(0, listView.contentHeight - listView.height)
+      var targetY = listView.contentY
+      var margin = Math.min(pitch, listView.height * 0.25)
+      if (rowTop < targetY + margin) {
+        targetY = Math.max(0, rowTop - margin)
+      } else if (rowBottom > targetY + listView.height - margin) {
+        targetY = Math.min(maxY, rowBottom - listView.height + margin)
+      }
+      if (Math.abs(targetY - listView.contentY) > 0.5) {
+        kbScrollAnim.stop()
+        kbScrollAnim.to = targetY
+        kbScrollAnim.start()
+      }
+    }
+  }
+
+  function stepTab(delta) {
+    var tabs = popup.tabModel || []
+    if (tabs.length <= 1) return
+    var idx = 0
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i] && tabs[i].id === popup.activeTab) {
+        idx = i
+        break
+      }
+    }
+    var nextIdx = (idx + (delta < 0 ? -1 : 1) + tabs.length) % tabs.length
+    popup.selectTab(tabs[nextIdx].id, true)
+    popup.kbIndex = 0
+    if (popup.isTuiTheme && typeof card !== "undefined" && card) card.forceActiveFocus()
+  }
+
+  function cyclePodcastFilter() {
+    if (!popup.showPodcastFilter) return
+    var opts = popup.spotifySignedIn ? ["all", "spotify", "youtube", "podcast"] : ["all", "youtube", "podcast"]
+    var idx = opts.indexOf(String(popup.podcastSearchFilter || "all"))
+    popup.podcastSearchFilter = opts[(idx + 1) % opts.length]
+    popup.kbPlayAllFocused = false
+    popup.kbIndex = 0
+    if (typeof card !== "undefined" && card) card.forceActiveFocus()
+  }
+
+  function activateKbRow() {
+    if (popup.kbPlayAllFocused && popup.hasPlayAllHeader) {
+      popup.playAllActive()
+      return
+    }
+    var list = popup.currentListModel || []
+    if (list.length === 0) return
+    popup.clampKbIndex()
+    if (popup.kbIndex < 0 || popup.kbIndex >= list.length) return
+    var item = list[popup.kbIndex]
+    if (!item) return
+    var rk = ((popup.searchActive || popup.activeTab === "podcast") && !popup.inDrillDown && item.kind)
+      ? String(item.kind)
+      : popup.currentRowKind
+    if (popup.activeTab === "queue") {
+      popup.currentIndex = Number(item.index)
+      popup.snapTitle = String(item.title || "")
+      popup.snapArtist = String(item.artist || "")
+      popup.playState = "playing"
+      popup.playQueueIndex(Number(item.index))
+    } else if (popup.drillMode === "playlist") {
+      popup.snapTitle = String(item.title || "")
+      popup.snapArtist = String(item.artist || "")
+      popup.playState = "playing"
+      popup.playPlaylistTrack(popup.drillProvider, popup.drillId, Number(item.index))
+    } else if (popup.drillMode === "album") {
+      popup.snapTitle = String(item.title || "")
+      popup.snapArtist = String(item.artist || "")
+      popup.playState = "playing"
+      popup.playAlbumTrack(popup.drillProvider, popup.drillId, Number(item.index))
+    } else if (popup.searchActive && rk === "track") {
+      popup.snapTitle = String(item.title || "")
+      popup.snapArtist = String(item.artist || "")
+      popup.playState = "playing"
+      popup.playSearchTrack(popup.searchProvider || popup.activeTab, popup.searchQuery, Number(item.index))
+    } else if (popup.activeTab === "podcast" && rk === "track") {
+      popup.snapTitle = String(item.title || item.name || "")
+      popup.snapArtist = String(item.artist || "")
+      popup.playState = "playing"
+      popup.playSavedPodcast(String(item.id || ""))
+    } else if (rk === "artist") {
+      popup.openArtistAlbums(String(item.provider || popup.activeTab), String(item.id), String(item.name))
+      popup.kbIndex = 0
+    } else if (rk === "album") {
+      popup.openAlbumTracks(String(item.provider || popup.activeTab), String(item.id), String(item.name), popup.drillMode === "artist")
+      popup.kbIndex = 0
+    } else {
+      popup.openPlaylistTracks(String(item.provider || popup.activeTab), String(item.id), String(item.name), !!item.writable, !!item.canRemoveTrack)
+      popup.kbIndex = 0
+    }
+    if (popup.isTuiTheme && typeof card !== "undefined" && card) card.forceActiveFocus()
+  }
+
+  function playAllActive() {
+    if (popup.showingSetupCard) return false
+    if (popup.drillMode === "playlist" && popup.drillId !== "") {
+      if (popup.drillTracks && popup.drillTracks.length > 0 && popup.drillTracks[0]) {
+        popup.snapTitle = String(popup.drillTracks[0].title || "")
+        popup.snapArtist = String(popup.drillTracks[0].artist || "")
+      }
+      popup.playState = "playing"
+      popup.playPlaylist(popup.drillProvider, popup.drillId, 0)
+      if (popup.isTuiTheme && typeof card !== "undefined" && card) card.forceActiveFocus()
+      return true
+    }
+    if (popup.drillMode === "album" && popup.drillId !== "") {
+      if (popup.drillTracks && popup.drillTracks.length > 0 && popup.drillTracks[0]) {
+        popup.snapTitle = String(popup.drillTracks[0].title || "")
+        popup.snapArtist = String(popup.drillTracks[0].artist || "")
+      }
+      popup.playState = "playing"
+      popup.playAlbum(popup.drillProvider, popup.drillId, 0)
+      if (popup.isTuiTheme && typeof card !== "undefined" && card) card.forceActiveFocus()
+      return true
+    }
+    var list = popup.currentListModel || []
+    if (list.length === 0) return false
+    popup.clampKbIndex()
+    if (popup.kbIndex < 0 || popup.kbIndex >= list.length) return false
+    var item = list[popup.kbIndex]
+    if (!item || !item.id) return false
+    var rk = ((popup.searchActive || popup.activeTab === "podcast") && !popup.inDrillDown && item.kind)
+      ? String(item.kind)
+      : popup.currentRowKind
+    if (rk === "playlist") {
+      popup.playState = "playing"
+      popup.playPlaylist(String(item.provider || popup.activeTab), String(item.id), 0)
+      if (popup.isTuiTheme && typeof card !== "undefined" && card) card.forceActiveFocus()
+      return true
+    }
+    if (rk === "album") {
+      popup.playState = "playing"
+      popup.playAlbum(String(item.provider || popup.activeTab), String(item.id), 0)
+      if (popup.isTuiTheme && typeof card !== "undefined" && card) card.forceActiveFocus()
+      return true
+    }
+    return false
+  }
+
+  onCurrentListModelChanged: clampKbIndex()
+  onActiveTabChanged: { kbIndex = 0; kbPlayAllFocused = false }
+  onDrillModeChanged: { kbIndex = 0; kbPlayAllFocused = false }
 
   // Active top tab: "queue" or an enabled cliamp provider id
   property string activeTab: "queue"
@@ -1135,6 +1487,12 @@ KeyboardPanel {
   }
 
   function closeServiceSetup() {
+    popup.recordingHotkey = false
+    if (setupPanelMode === "shortcuts") {
+      setupPanelMode = "settings"
+      errorText = ""
+      return
+    }
     setupPanelMode = ""
     errorText = ""
   }
@@ -1471,7 +1829,30 @@ KeyboardPanel {
     currentIndex = (obj.index !== undefined && obj.index !== null) ? Number(obj.index) : -1
     shuffleOn = !!obj.shuffle
     repeatMode = String(obj.repeat || "Off")
-    queueItems = Array.isArray(obj.queue) ? obj.queue : []
+    var nextQueue = Array.isArray(obj.queue) ? obj.queue : []
+    var queueChanged = nextQueue.length !== queueItems.length
+    if (!queueChanged) {
+      for (var qi = 0; qi < nextQueue.length; qi++) {
+        var a = queueItems[qi]
+        var b = nextQueue[qi]
+        if (!a || !b || a.index !== b.index || a.title !== b.title || a.artist !== b.artist || a.duration !== b.duration) {
+          queueChanged = true
+          break
+        }
+      }
+    }
+    if (queueChanged) {
+      var savedQueueY = (popup.activeTab === "queue" && typeof listView !== "undefined" && listView) ? listView.contentY : 0
+      queueItems = nextQueue
+      if (popup.activeTab === "queue" && savedQueueY > 0 && typeof listView !== "undefined" && listView) {
+        Qt.callLater(function() {
+          if (popup.open && popup.activeTab === "queue" && listView) {
+            var maxY = Math.max(0, listView.contentHeight - listView.height)
+            listView.contentY = Math.min(savedQueueY, maxY)
+          }
+        })
+      }
+    }
     applyProgress(obj)
     progressTickCount = 0
     if (obj.playlistArtUpdate && obj.playlistArtUpdate.provider && obj.playlistArtUpdate.id && obj.playlistArtUpdate.artUrl) {
@@ -1528,7 +1909,7 @@ KeyboardPanel {
       activeTab = "queue"
     }
 
-    if (!tabPickedByUser && activeTab === "queue" && queueItems.length === 0) {
+    if (!tabPickedByUser && setupPanelMode === "" && activeTab === "queue" && queueItems.length === 0) {
       var picked = ""
       for (var i = 0; i < enabledSources.length; i++) {
         var cand = String(enabledSources[i] || "")
@@ -1969,6 +2350,7 @@ KeyboardPanel {
         runCtl("playlists", tab, ["playlists", tab])
       }
     }
+    if (popup.open && typeof card !== "undefined" && card) card.forceActiveFocus()
   }
 
   function openPlaylistTracks(provider, pid, pname, isWritable, canDelete) {
@@ -2152,6 +2534,7 @@ KeyboardPanel {
       closeContextMenu()
       hideTip(null)
       seekingDrag = false
+      recordingHotkey = false
       setupPanelMode = ""
       connectingService = false
       if (typeof listContainer !== "undefined" && listContainer) listContainer.endDrag(false)
@@ -2163,6 +2546,7 @@ KeyboardPanel {
       progressTickCount = 0
       errorText = ""
       runCtl("snapshot", "snap", ["snapshot"])
+      Qt.callLater(popup.requestPopupVisPaint)
     }
   }
 
@@ -2205,7 +2589,10 @@ KeyboardPanel {
     return popup.fittedContentWidth(desiredW, capW)
   }
   readonly property int headerHeight: {
-    var h = popup.sc(showProgressBar ? 116 : 94) + popup.sc(34) + popup.sc(10)
+    var npH = popup.isTuiTheme
+      ? (Commons.Style.space(26) + popup.sc(showProgressBar ? 128 : 114) + Commons.Style.space(18))
+      : popup.sc(showProgressBar ? 116 : 94)
+    var h = npH + popup.sc(34) + popup.sc(10)
     if (inDrillDown) h += Commons.Style.space(34) + popup.sc(10)
     if (showNavSubTabs) h += Commons.Style.space(30) + popup.sc(10)
     if (showSearchBar) h += Commons.Style.space(32) + popup.sc(10)
@@ -2217,13 +2604,13 @@ KeyboardPanel {
   readonly property int listDesiredHeight: {
     var rawH = 0
     if (showingSetupCard) {
-      rawH = (activeSetupService === "agent" || activeSetupService === "settings") ? popup.sc(344) : popup.sc(292)
+      rawH = (activeSetupService === "agent" || activeSetupService === "settings" || activeSetupService === "shortcuts") ? popup.sc(344) : popup.sc(292)
     } else {
       var n = currentListModel ? currentListModel.length : 0
       if (n === 0) {
-        rawH = popup.sc(76)
+        rawH = (loadingList || loadingSnap || searching) ? popup.sc(240) : popup.sc(76)
       } else {
-        var rowH = Commons.Style.space(50)
+        var rowH = popup.isTuiTheme ? Commons.Style.space(30) : Commons.Style.space(50)
         rawH = Math.min(popup.sc(340), n * rowH + Commons.Style.space(4))
       }
     }
@@ -2238,12 +2625,14 @@ KeyboardPanel {
   contentHeight: targetHeight
   focusTarget: showingSetupCard
     ? (activeSetupService === "navidrome" ? navUrlInput : card)
-    : (showCreateBar ? newPlaylistInput : (showSearchBar ? searchInput : card))
+    : (showCreateBar ? newPlaylistInput : card)
   borderSpec: Commons.Border.flat(
-    popup.isPlaying
-      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42)
-      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16),
-    1
+    popup.tCustom
+      ? popup.tBorder
+      : ((popup.isPlaying || popup.showPopupVisualizer)
+          ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, popup.showPopupVisualizer ? 0.52 : 0.42)
+          : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.16)),
+    popup.tBorderWidth
   )
 
   // Inner card surface + timers/process + keyboard escape handler
@@ -2251,6 +2640,64 @@ KeyboardPanel {
     id: card
     anchors.fill: parent
     focus: true
+
+    Rectangle {
+      visible: popup.tCustom
+      anchors.fill: parent
+      radius: popup.tRadius
+      color: popup.tBg
+    }
+
+    // Live desktop-themed visualizer backdrop inside the popup (works with Default and TUI)
+    Item {
+      id: popupVisBackdrop
+      visible: popup.showPopupVisualizer
+      anchors.fill: parent
+      clip: true
+
+      Canvas {
+        id: popupVisCanvas
+        anchors.fill: parent
+        opacity: popup.isTuiTheme ? 0.32 : 0.38
+        antialiasing: true
+
+        Connections {
+          target: Commons.Color
+          function onAccentChanged() { popup.requestPopupVisPaint() }
+        }
+
+        onWidthChanged: if (width > 0 && height > 0) popup.requestPopupVisPaint()
+        onHeightChanged: if (width > 0 && height > 0) popup.requestPopupVisPaint()
+
+        onPaint: {
+          if (!popup.showPopupVisualizer || width <= 0 || height <= 0) return
+          Visualizers.paint(
+            popup.effectiveVisPreset,
+            getContext("2d"),
+            width,
+            height,
+            34,
+            22,
+            popup.visBars,
+            popup.visEnergy,
+            popup.visFrame,
+            popup.tText,
+            popup.tAccent,
+            popup.popupVisState
+          )
+        }
+      }
+
+      // Soft vertical readability scrim preserving the active background
+      Rectangle {
+        anchors.fill: parent
+        gradient: Gradient {
+          GradientStop { position: 0.0; color: Qt.rgba(popup.tBg.r, popup.tBg.g, popup.tBg.b, 0.12) }
+          GradientStop { position: 0.45; color: Qt.rgba(popup.tBg.r, popup.tBg.g, popup.tBg.b, 0.34) }
+          GradientStop { position: 1.0; color: Qt.rgba(popup.tBg.r, popup.tBg.g, popup.tBg.b, 0.52) }
+        }
+      }
+    }
 
     Timer {
       id: tipDelayTimer
@@ -2730,7 +3177,8 @@ KeyboardPanel {
 
     Keys.onEscapePressed: function(event) {
       event.accepted = true
-      if (popup.contextMenuOpen) popup.closeContextMenu()
+      if (popup.recordingHotkey) popup.recordingHotkey = false
+      else if (popup.contextMenuOpen) popup.closeContextMenu()
       else if (popup.setupPanelMode !== "") popup.closeServiceSetup()
       else if (popup.creatingPlaylist) popup.cancelCreatePlaylist()
       else if (popup.inDrillDown) popup.stepBack()
@@ -2738,21 +3186,493 @@ KeyboardPanel {
       else popup.close()
     }
 
+    Keys.onPressed: function(event) {
+      if (event.accepted) return
+      if (popup.recordingHotkey) {
+        popup.captureHotkeyEvent(event)
+        return
+      }
+      if (popup.contextMenuOpen) return
+      if (searchInput.activeFocus || newPlaylistInput.activeFocus || navUrlInput.activeFocus || navUserInput.activeFocus || navPassInput.activeFocus) return
+
+      var k = event.key
+      if (k === Qt.Key_Down || k === Qt.Key_J) {
+        if (!popup.showingSetupCard) {
+          popup.moveKbCursor(1)
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_Up || k === Qt.Key_K) {
+        if (!popup.showingSetupCard) {
+          popup.moveKbCursor(-1)
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_Home || (k === Qt.Key_G && !(event.modifiers & Qt.ShiftModifier))) {
+        if (!popup.showingSetupCard && popup.currentListModel && popup.currentListModel.length > 0) {
+          popup.kbPlayAllFocused = false
+          popup.kbIndex = 0
+          listView.positionViewAtIndex(0, ListView.Beginning)
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_End || (k === Qt.Key_G && (event.modifiers & Qt.ShiftModifier))) {
+        if (!popup.showingSetupCard && popup.currentListModel && popup.currentListModel.length > 0) {
+          popup.kbPlayAllFocused = false
+          popup.kbIndex = popup.currentListModel.length - 1
+          listView.positionViewAtIndex(popup.kbIndex, ListView.End)
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_Return || k === Qt.Key_Enter) {
+        if (event.isAutoRepeat) { event.accepted = true; return }
+        if (!popup.showingSetupCard) {
+          if (event.modifiers & Qt.ShiftModifier) {
+            if (popup.playAllActive()) event.accepted = true
+          } else {
+            popup.activateKbRow()
+            event.accepted = true
+          }
+        }
+      } else if (k === Qt.Key_Space) {
+        if (event.isAutoRepeat) { event.accepted = true; return }
+        popup.playState = popup.isPlaying ? "paused" : "playing"
+        popup.runCtl("action", "toggle", ["toggle"])
+        event.accepted = true
+      } else if (k === Qt.Key_Tab || k === Qt.Key_L) {
+        popup.stepTab(1)
+        event.accepted = true
+      } else if (k === Qt.Key_Backtab || k === Qt.Key_H) {
+        popup.stepTab(-1)
+        event.accepted = true
+      } else if (k === Qt.Key_Right) {
+        if (popup.trackSeekable && popup.trackDuration > 0) {
+          var stepR = popup.trackDuration >= 900 ? 15 : 5
+          popup.seekTo(popup.trackPosition + stepR)
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_Left) {
+        if (popup.trackSeekable && popup.trackDuration > 0) {
+          var stepL = popup.trackDuration >= 900 ? 15 : 5
+          popup.seekTo(popup.trackPosition - stepL)
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_Backspace) {
+        if (popup.setupPanelMode !== "") {
+          popup.closeServiceSetup()
+          event.accepted = true
+        } else if (popup.inDrillDown) {
+          popup.stepBack()
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_N) {
+        popup.runCtl("action", "next", ["next"])
+        event.accepted = true
+      } else if (k === Qt.Key_P) {
+        popup.runCtl("action", "prev", ["prev"])
+        event.accepted = true
+      } else if (k === Qt.Key_S) {
+        popup.runCtl("action", "shuffle", ["shuffle"])
+        event.accepted = true
+      } else if (k === Qt.Key_R) {
+        popup.runCtl("action", "repeat", ["repeat"])
+        event.accepted = true
+      } else if (k === Qt.Key_V) {
+        if (popup.owner && typeof popup.owner.stepVisualizer === "function") {
+          popup.owner.stepVisualizer(1)
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_F) {
+        if (popup.showPodcastFilter) {
+          if (!event.isAutoRepeat) popup.cyclePodcastFilter()
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_Slash) {
+        if (popup.showSearchBar) {
+          searchInput.forceActiveFocus()
+          event.accepted = true
+        }
+      } else if (k === Qt.Key_Comma) {
+        if (popup.setupPanelMode === "settings") popup.closeServiceSetup()
+        else popup.openSettings()
+        event.accepted = true
+      } else if (k >= Qt.Key_1 && k <= Qt.Key_9) {
+        var tabIdx = k - Qt.Key_1
+        var tabs = popup.tabModel || []
+        if (tabIdx >= 0 && tabIdx < tabs.length) {
+          popup.selectTab(tabs[tabIdx].id, true)
+          event.accepted = true
+        }
+      }
+    }
+
     Column {
       id: mainCol
       anchors.fill: parent
-      anchors.margins: popup.sc(14)
-      spacing: popup.sc(10)
+      anchors.margins: popup.isTuiTheme ? popup.sc(10) : popup.sc(14)
+      spacing: popup.isTuiTheme ? popup.sc(6) : popup.sc(10)
 
-      // 1. Now-Playing Header (+ Interactive Seek / Progress Bar beside large artwork, matching preview-podcasts_v2)
+      // 0. Terminal-native CLIAMP title bar (TUI theme only)
+      Column {
+        id: tuiTopChrome
+        visible: popup.isTuiTheme
+        width: parent.width
+        spacing: Commons.Style.space(4)
+
+        // ┌─ cliamp ────────────────────────── [PLAYING] ─┐
+        Item {
+          width: parent.width
+          height: Commons.Style.space(18)
+
+          Text {
+            id: tuiTitleLeft
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: "─ cliamp "
+            color: popup.tAccent
+            font.family: popup.tFont
+            font.pixelSize: Commons.Style.font.bodySmall
+            font.bold: true
+          }
+
+          Rectangle {
+            anchors.left: tuiTitleLeft.right
+            anchors.right: tuiTitleRight.left
+            anchors.verticalCenter: parent.verticalCenter
+            height: 1
+            color: popup.tBorder
+          }
+
+          Text {
+            id: tuiTitleRight
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: " " + (popup.isPlaying ? "[PLAYING]" : (popup.shownTitle !== "" ? "[PAUSED]" : "[IDLE]")) + " ─"
+            color: popup.isPlaying ? popup.tAccent : popup.tTextMuted
+            font.family: popup.tFont
+            font.pixelSize: Commons.Style.font.bodySmall
+            font.bold: popup.isPlaying
+          }
+        }
+      }
+
+      // 1. Now-Playing Header (+ Interactive Seek / Progress Bar beside large artwork, or terminal-native CLI-AMP deck)
       Rectangle {
         id: nowPlayingHeader
         width: parent.width
-        height: popup.showProgressBar ? popup.sc(116) : popup.sc(94)
-        radius: Commons.Style.cornerRadius + 2
-        color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.055)
-        border.width: 1
-        border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.11)
+        height: popup.isTuiTheme
+          ? popup.sc(popup.showProgressBar ? 124 : 108)
+          : (popup.showProgressBar ? popup.sc(116) : popup.sc(94))
+        radius: popup.tCustom ? 0 : (Commons.Style.cornerRadius + 2)
+        clip: popup.showPopupVisualizer || popup.isTuiTheme
+        color: popup.isTuiTheme
+          ? "transparent"
+          : (popup.showPopupVisualizer
+              ? Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.52)
+              : popup.tSurface)
+        border.width: popup.isTuiTheme ? 0 : popup.tBorderWidth
+        border.color: popup.showPopupVisualizer
+          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.36)
+          : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.11)
+
+        // Terminal-native CLIAMP Now-Playing Deck (TUI theme only)
+        Column {
+          id: tuiDeckCol
+          visible: popup.isTuiTheme
+          anchors.fill: parent
+          anchors.bottomMargin: Commons.Style.space(6)
+          spacing: Commons.Style.space(4)
+
+          // Full-width live FFT visualizer strip: ▁▂▄▇█▅▃▂▁▃▆█▇▄▂▁
+          Item {
+            id: tuiDeckVisBox
+            width: parent.width
+            height: popup.sc(26)
+
+            Canvas {
+              id: tuiDeckVisCanvas
+              anchors.fill: parent
+              antialiasing: true
+
+              Connections {
+                target: Commons.Color
+                function onAccentChanged() { popup.requestPopupVisPaint() }
+              }
+
+              onWidthChanged: if (width > 0 && height > 0) popup.requestPopupVisPaint()
+              onHeightChanged: if (width > 0 && height > 0) popup.requestPopupVisPaint()
+
+              onPaint: {
+                if (!popup.isTuiTheme || width <= 0 || height <= 0) return
+                Visualizers.paint(
+                  popup.effectiveVisPreset,
+                  getContext("2d"),
+                  width,
+                  height,
+                  32,
+                  8,
+                  popup.visBars,
+                  popup.visEnergy,
+                  popup.visFrame,
+                  Commons.Color.popups.text,
+                  Commons.Color.accent,
+                  popup.headerVisState
+                )
+              }
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: popup.showTip(tuiDeckVisBox, popup.tr("tooltip.visualizerBar", "Visualizer: %1 · Click or scroll to cycle").arg(popup.effectiveVisPreset))
+              onExited: popup.hideTip(tuiDeckVisBox)
+              onClicked: if (popup.owner && typeof popup.owner.stepVisualizer === "function") popup.owner.stepVisualizer(1)
+              onWheel: function(wheel) {
+                if (wheel.angleDelta.y === 0) return
+                if (popup.owner && typeof popup.owner.stepVisualizer === "function") {
+                  popup.owner.stepVisualizer(wheel.angleDelta.y > 0 ? -1 : 1)
+                }
+                wheel.accepted = true
+              }
+            }
+          }
+
+          // > Midnight City
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            text: "> " + (popup.shownTitle !== "" ? popup.shownTitle : popup.tr("status.ready", "Nothing playing"))
+            color: popup.tText
+            font.family: popup.tFont
+            font.pixelSize: Commons.Style.font.body
+            font.bold: true
+          }
+
+          //   M83 · Hurry Up, We're Dreaming
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            text: "  " + (
+              (popup.shownArtist !== "" && popup.shownAlbum !== "" && popup.shownAlbum !== popup.shownArtist)
+                ? (popup.shownArtist + " · " + popup.shownAlbum)
+                : (popup.shownArtist !== "" ? popup.shownArtist : (popup.shownAlbum !== "" ? popup.shownAlbum : popup.tr("status.pickPrompt", "Pick a playlist or album")))
+            )
+            color: popup.tTextMuted
+            font.family: popup.tFont
+            font.pixelSize: Commons.Style.font.caption
+          }
+
+          //   [◀◀]   [ ▶ / ❚❚ ]   [▶▶]     01:42/04:03
+          Item {
+            width: parent.width
+            height: Commons.Style.space(22)
+
+            Row {
+              anchors.left: parent.left
+              anchors.leftMargin: Commons.Style.space(12)
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Commons.Style.space(12)
+              LayoutMirroring.enabled: false
+              LayoutMirroring.childrenInherit: true
+
+              Text {
+                id: tuiPrevTxt
+                textFormat: Text.PlainText
+                text: "[◀◀]"
+                color: tuiPrevArea.containsMouse ? popup.tAccent : popup.tText
+                font.family: popup.tFont
+                font.pixelSize: Commons.Style.font.bodySmall
+                font.bold: tuiPrevArea.containsMouse
+                MouseArea {
+                  id: tuiPrevArea
+                  anchors.fill: parent
+                  anchors.margins: -Commons.Style.space(3)
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onEntered: popup.showTip(tuiPrevTxt, popup.tr("tooltip.prev", "Previous track"))
+                  onExited: popup.hideTip(tuiPrevTxt)
+                  onClicked: { popup.hideTip(tuiPrevTxt); popup.runCtl("action", "prev", ["prev"]) }
+                }
+              }
+
+              Text {
+                id: tuiPlayTxt
+                textFormat: Text.PlainText
+                text: popup.isPlaying ? "[ ❚❚ ]" : "[ ▶ ]"
+                color: tuiPlayArea.containsMouse ? Qt.lighter(popup.tAccent, 1.15) : popup.tAccent
+                font.family: popup.tFont
+                font.pixelSize: Commons.Style.font.bodySmall
+                font.bold: true
+                MouseArea {
+                  id: tuiPlayArea
+                  anchors.fill: parent
+                  anchors.margins: -Commons.Style.space(3)
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onEntered: popup.showTip(tuiPlayTxt, popup.isPlaying ? popup.tr("tooltip.pause", "Pause") : popup.tr("tooltip.play", "Play"))
+                  onExited: popup.hideTip(tuiPlayTxt)
+                  onClicked: { popup.hideTip(tuiPlayTxt); popup.runCtl("action", "toggle", ["toggle"]) }
+                }
+              }
+
+              Text {
+                id: tuiNextTxt
+                textFormat: Text.PlainText
+                text: "[▶▶]"
+                color: tuiNextArea.containsMouse ? popup.tAccent : popup.tText
+                font.family: popup.tFont
+                font.pixelSize: Commons.Style.font.bodySmall
+                font.bold: tuiNextArea.containsMouse
+                MouseArea {
+                  id: tuiNextArea
+                  anchors.fill: parent
+                  anchors.margins: -Commons.Style.space(3)
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onEntered: popup.showTip(tuiNextTxt, popup.tr("tooltip.next", "Next track"))
+                  onExited: popup.hideTip(tuiNextTxt)
+                  onClicked: { popup.hideTip(tuiNextTxt); popup.runCtl("action", "next", ["next"]) }
+                }
+              }
+
+              Text {
+                id: tuiOpenTxt
+                textFormat: Text.PlainText
+                text: "[TUI]"
+                color: tuiOpenArea.containsMouse ? popup.tAccent : popup.tTextMuted
+                font.family: popup.tFont
+                font.pixelSize: Commons.Style.font.caption
+                MouseArea {
+                  id: tuiOpenArea
+                  anchors.fill: parent
+                  anchors.margins: -Commons.Style.space(3)
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onEntered: popup.showTip(tuiOpenTxt, popup.tr("tooltip.openTui", "Open Cliamp window"))
+                  onExited: popup.hideTip(tuiOpenTxt)
+                  onClicked: { popup.hideTip(tuiOpenTxt); popup.openFullTui() }
+                }
+              }
+            }
+
+            Text {
+              visible: popup.showProgressBar
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: popup.fmtTime(popup.displayedPosition) + "/" + popup.fmtTime(popup.trackDuration)
+              color: popup.seekingDrag ? popup.tAccent : popup.tTextMuted
+              font.family: popup.tFont
+              font.pixelSize: Commons.Style.font.caption
+              font.bold: popup.seekingDrag
+            }
+          }
+
+          // Slim terminal seek rail (interactive click/drag/scroll)
+          Item {
+            id: tuiSeekArea
+            visible: popup.showProgressBar
+            width: parent.width
+            height: visible ? Commons.Style.space(10) : 0
+            readonly property real ratio: popup.trackDuration > 0
+              ? Math.max(0, Math.min(1, popup.displayedPosition / popup.trackDuration))
+              : 0
+            readonly property int wheelStep: popup.trackDuration >= 900 ? 15 : 5
+
+            Rectangle {
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              height: (tuiSeekMouse.containsMouse || popup.seekingDrag) ? 4 : 3
+              color: popup.tBorder
+
+              Rectangle {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: Math.max(0, Math.min(parent.width, parent.width * tuiSeekArea.ratio))
+                color: popup.tAccent
+              }
+            }
+
+            MouseArea {
+              id: tuiSeekMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              preventStealing: true
+              cursorShape: popup.trackSeekable ? Qt.PointingHandCursor : Qt.ArrowCursor
+              function posForX(mx) {
+                if (popup.trackDuration <= 0 || width <= 0) return 0
+                return Math.max(0, Math.min(popup.trackDuration, (mx / width) * popup.trackDuration))
+              }
+              onPressed: function(mouse) {
+                if (!popup.trackSeekable || mouse.button !== Qt.LeftButton) return
+                popup.seekingDrag = true
+                popup.seekPreviewPos = posForX(mouse.x)
+              }
+              onPositionChanged: function(mouse) {
+                if (!popup.seekingDrag) return
+                popup.seekPreviewPos = posForX(mouse.x)
+              }
+              onReleased: function(mouse) {
+                if (mouse.button !== Qt.LeftButton || !popup.seekingDrag) return
+                var target = posForX(mouse.x)
+                popup.seekingDrag = false
+                popup.seekTo(target)
+              }
+              onCanceled: popup.seekingDrag = false
+              onWheel: function(wheel) {
+                if (!popup.trackSeekable || popup.trackDuration <= 0) return
+                var delta = wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.angleDelta.x
+                if (delta === 0) return
+                popup.seekTo(popup.trackPosition + (delta > 0 ? tuiSeekArea.wheelStep : -tuiSeekArea.wheelStep))
+                wheel.accepted = true
+              }
+            }
+          }
+        }
+
+        // Bottom ├─────────────────────────────────────────────┤ separator in TUI mode
+        Rectangle {
+          visible: popup.isTuiTheme
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          height: 1
+          color: popup.tBorder
+        }
+
+        // Live header visualizer layer (Default theme when popup visualizer toggle is on)
+        Canvas {
+          id: headerVisCanvas
+          visible: popup.showPopupVisualizer && !popup.isTuiTheme
+          anchors.fill: parent
+          anchors.margins: 1
+          opacity: 0.36
+          antialiasing: true
+
+          onWidthChanged: if (width > 0 && height > 0) popup.requestPopupVisPaint()
+          onHeightChanged: if (width > 0 && height > 0) popup.requestPopupVisPaint()
+
+          onPaint: {
+            if (!popup.showPopupVisualizer || popup.isTuiTheme || width <= 0 || height <= 0) return
+            Visualizers.paint(
+              popup.effectiveVisPreset,
+              getContext("2d"),
+              width,
+              height,
+              30,
+              9,
+              popup.visBars,
+              popup.visEnergy,
+              popup.visFrame,
+              popup.tText,
+              popup.tAccent,
+              popup.headerVisState
+            )
+          }
+        }
 
         MouseArea {
           anchors.fill: parent
@@ -2773,6 +3693,7 @@ KeyboardPanel {
 
         Row {
           id: headerTopRow
+          visible: !popup.isTuiTheme
           anchors.fill: parent
           anchors.leftMargin: Commons.Style.space(12)
           anchors.rightMargin: Commons.Style.space(12)
@@ -2784,23 +3705,23 @@ KeyboardPanel {
             height: width
             anchors.verticalCenter: parent.verticalCenter
             artUrl: popup.resolveArtUrl(popup.shownArtUrl)
-            activeLoad: popup.visible
+            activeLoad: popup.visible && !popup.isTuiTheme
             cornerRadius: Math.min(Commons.Style.cornerRadius + 2, Commons.Style.space(10))
             fallbackBackground: popup.isPlaying
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
+              : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08)
             fallbackIcon: popup.isPlaying ? "\u{F075A}" : "\u{F0387}"
-            fallbackIconColor: popup.isPlaying ? Commons.Color.accent : Commons.Color.popups.text
+            fallbackIconColor: popup.isPlaying ? popup.tAccent : popup.tText
             fallbackIconSize: Commons.Style.font.subtitle + 8
             borderWidth: 1
             borderColor: popup.isPlaying
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+              : popup.tBorder
             cacheImage: false
           }
 
           Column {
-            width: Math.max(Commons.Style.space(120), parent.width - headerArt.width - Commons.Style.space(14))
+            width: Math.max(Commons.Style.space(120), parent.width - headerArt.width - parent.spacing)
             anchors.verticalCenter: parent.verticalCenter
             spacing: Commons.Style.space(3)
 
@@ -2809,8 +3730,8 @@ KeyboardPanel {
               textFormat: Text.PlainText
               elide: Text.ElideRight
               text: popup.shownTitle !== "" ? popup.shownTitle : popup.tr("status.ready", "Nothing playing")
-              color: Commons.Color.popups.text
-              font.family: Commons.Style.font.family
+              color: popup.tText
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.body + 1
               font.bold: true
             }
@@ -2827,8 +3748,8 @@ KeyboardPanel {
                 if (popup.shownAlbum !== "") return popup.shownAlbum
                 return popup.shownTitle !== "" ? popup.tr("app.name", "Cliamp") : popup.tr("status.pickPrompt", "Pick a playlist or album")
               }
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
-              font.family: Commons.Style.font.family
+              color: popup.tTextMuted
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.caption
             }
 
@@ -2841,19 +3762,20 @@ KeyboardPanel {
 
               Rectangle {
                 id: prevBtn
-                width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
+                width: Commons.Style.space(26); height: Commons.Style.space(26)
+                radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
                 anchors.verticalCenter: parent.verticalCenter
                 color: prevBtnArea.containsMouse
-                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
                   : "transparent"
                 Text {
                   anchors.centerIn: parent
                   textFormat: Text.PlainText
                   text: "\u{F04AE}"
                   color: prevBtnArea.containsMouse
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                  font.family: Commons.Style.font.family
+                    ? popup.tAccent
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.body
                 }
                 MouseArea {
@@ -2881,23 +3803,24 @@ KeyboardPanel {
                   anchors.centerIn: parent
                   width: parent.width
                   height: parent.height
-                  radius: width / 2
-                  color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, playBtnArea.containsMouse ? 0.34 : 0.22)
+                  radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
+                  color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, playBtnArea.containsMouse ? 0.34 : 0.22)
                 }
 
                 Rectangle {
                   id: playBtn
                   anchors.centerIn: parent
-                  width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
+                  width: Commons.Style.space(26); height: Commons.Style.space(26)
+                  radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
                   color: playBtnArea.containsMouse
-                    ? Qt.lighter(Commons.Color.accent, 1.12)
-                    : Commons.Color.accent
+                    ? Qt.lighter(popup.tAccent, 1.12)
+                    : popup.tAccent
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: popup.isPlaying ? "\u{F03E4}" : "\u{F040A}"
-                    color: Commons.Color.background
-                    font.family: Commons.Style.font.family
+                    color: popup.tOnAccent
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.body
                   }
                   MouseArea {
@@ -2917,19 +3840,20 @@ KeyboardPanel {
 
               Rectangle {
                 id: nextBtn
-                width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
+                width: Commons.Style.space(26); height: Commons.Style.space(26)
+                radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
                 anchors.verticalCenter: parent.verticalCenter
                 color: nextBtnArea.containsMouse
-                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
                   : "transparent"
                 Text {
                   anchors.centerIn: parent
                   textFormat: Text.PlainText
                   text: "\u{F04AD}"
                   color: nextBtnArea.containsMouse
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                  font.family: Commons.Style.font.family
+                    ? popup.tAccent
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.body
                 }
                 MouseArea {
@@ -2950,28 +3874,29 @@ KeyboardPanel {
                 width: 1
                 height: Commons.Style.space(14)
                 anchors.verticalCenter: parent.verticalCenter
-                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                color: popup.tBorder
               }
 
               Rectangle {
                 id: tuiBtn
-                width: Commons.Style.space(26); height: Commons.Style.space(26); radius: Commons.Style.space(6)
+                width: Commons.Style.space(26); height: Commons.Style.space(26)
+                radius: popup.tCustom ? popup.tRadius : Commons.Style.space(6)
                 anchors.verticalCenter: parent.verticalCenter
                 color: tuiBtnArea.containsMouse
-                  ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
-                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
-                border.width: 1
+                  ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.20)
+                  : (popup.tCustom ? popup.tBg : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06))
+                border.width: popup.tBorderWidth
                 border.color: tuiBtnArea.containsMouse
-                  ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
-                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                  ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+                  : popup.tBorder
                 Text {
                   anchors.centerIn: parent
                   textFormat: Text.PlainText
                   text: "\u{F018D}"
                   color: tuiBtnArea.containsMouse
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78)
-                  font.family: Commons.Style.font.family
+                    ? popup.tAccent
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.78)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.bodySmall
                 }
                 MouseArea {
@@ -3017,8 +3942,10 @@ KeyboardPanel {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   height: seekTrackArea.activeHover ? Commons.Style.space(5) : Commons.Style.space(4)
-                  radius: height / 2
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  radius: (popup.tCustom && popup.tRadius === 0) ? 0 : (height / 2)
+                  color: popup.tCustom
+                    ? popup.tBorder
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                   Behavior on height { NumberAnimation { duration: Commons.Style.duration(90) } }
 
@@ -3029,7 +3956,7 @@ KeyboardPanel {
                     anchors.bottom: parent.bottom
                     width: Math.max(0, Math.min(parent.width, parent.width * progressBarRow.ratio))
                     radius: parent.radius
-                    color: Commons.Color.accent
+                    color: popup.tAccent
                   }
                 }
 
@@ -3038,20 +3965,20 @@ KeyboardPanel {
                   visible: popup.trackSeekable
                   width: seekTrackArea.activeHover ? Commons.Style.space(16) : Commons.Style.space(12)
                   height: width
-                  radius: width / 2
+                  radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
                   x: Math.max(-2, Math.min(seekTrackArea.width - width + 2, seekRail.width * progressBarRow.ratio - width / 2))
                   anchors.verticalCenter: parent.verticalCenter
-                  color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, seekTrackArea.activeHover ? 0.34 : 0.20)
+                  color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, seekTrackArea.activeHover ? 0.34 : 0.20)
 
                   Rectangle {
                     id: seekThumb
                     anchors.centerIn: parent
                     width: seekTrackArea.activeHover ? Commons.Style.space(10) : Commons.Style.space(8)
                     height: width
-                    radius: width / 2
-                    color: Commons.Color.accent
+                    radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
+                    color: popup.tAccent
                     border.width: 1
-                    border.color: Commons.Color.popups.background
+                    border.color: popup.tBg
 
                     Behavior on width { NumberAnimation { duration: Commons.Style.duration(90) } }
                   }
@@ -3121,10 +4048,8 @@ KeyboardPanel {
                 anchors.bottom: parent.bottom
                 textFormat: Text.PlainText
                 text: popup.fmtTime(popup.displayedPosition)
-                color: popup.seekingDrag
-                  ? Commons.Color.accent
-                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.58)
-                font.family: Commons.Style.font.family
+                color: popup.seekingDrag ? popup.tAccent : popup.tTextMuted
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.caption - 1
                 font.bold: popup.seekingDrag
               }
@@ -3135,13 +4060,26 @@ KeyboardPanel {
                 anchors.bottom: parent.bottom
                 textFormat: Text.PlainText
                 text: popup.fmtTime(popup.trackDuration)
-                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
-                font.family: Commons.Style.font.family
+                color: popup.tTextMuted
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.caption - 1
               }
             }
           }
         }
+      }
+
+      // QUEUE / PROVIDERS section header (TUI theme only)
+      Text {
+        visible: popup.isTuiTheme
+        width: parent.width
+        height: visible ? Commons.Style.space(14) : 0
+        textFormat: Text.PlainText
+        text: "QUEUE / PROVIDERS"
+        color: popup.tTextMuted
+        font.family: popup.tFont
+        font.pixelSize: Commons.Style.font.caption - 1
+        font.bold: true
       }
 
       // 2. Scrollable Top Provider Icon Tabs + Shuffle / Repeat / Accounts / Refresh pills
@@ -3260,24 +4198,24 @@ KeyboardPanel {
             visible: tabStrip.overflows
             width: visible ? popup.sc(22) : 0
             height: popup.sc(30)
-            radius: Commons.Style.cornerRadius
+            radius: popup.tRadius
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             color: (tabFlick.canScrollLeft && leftScrollArea.containsMouse)
-              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+              ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+              : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
 
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: Commons.I18n.rightToLeft ? "\u{F0142}" : "\u{F0141}"
               color: Qt.rgba(
-                Commons.Color.popups.text.r,
-                Commons.Color.popups.text.g,
-                Commons.Color.popups.text.b,
+                popup.tText.r,
+                popup.tText.g,
+                popup.tText.b,
                 tabFlick.canScrollLeft ? 0.85 : 0.25
               )
-              font.family: Commons.Style.font.family
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.body
             }
 
@@ -3376,19 +4314,25 @@ KeyboardPanel {
 
                   readonly property string tabIcon: popup.sourceIcon(modelData.id)
                   readonly property string tabBrandColor: popup.sourceBrandColor(modelData.id)
-                  readonly property bool iconOnly: (popup.tabStyle !== "labels") && tabIcon !== ""
+                  readonly property bool iconOnly: !popup.isTuiTheme && (popup.tabStyle !== "labels") && tabIcon !== ""
 
-                  width: iconOnly
-                    ? Math.max(popup.sc(36), tabContentRow.implicitWidth + popup.sc(16))
-                    : (tabContentRow.implicitWidth + popup.sc(18))
-                  height: popup.sc(30)
-                  radius: Commons.Style.cornerRadius
+                  width: popup.isTuiTheme
+                    ? (tabContentRow.implicitWidth + popup.sc(8))
+                    : (iconOnly
+                        ? Math.max(popup.sc(36), tabContentRow.implicitWidth + popup.sc(16))
+                        : (tabContentRow.implicitWidth + popup.sc(18)))
+                  height: popup.isTuiTheme ? popup.sc(24) : popup.sc(30)
+                  radius: popup.tRadius
                   opacity: isBeingDragged ? 0.25 : 1.0
-                  color: selected
-                    ? Commons.Color.accent
-                    : (tabHover.containsMouse
-                        ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
-                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
+                  color: popup.isTuiTheme
+                    ? "transparent"
+                    : (selected
+                        ? popup.tAccent
+                        : (tabHover.containsMouse
+                            ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12)
+                            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06)))
+                  border.width: 0
+                  border.color: selected ? popup.tAccent : popup.tBorder
 
                   transform: Translate {
                     x: tabPill.dragShiftX
@@ -3411,31 +4355,38 @@ KeyboardPanel {
                     spacing: popup.sc(4)
 
                     Text {
-                      visible: tabPill.tabIcon !== ""
+                      visible: !popup.isTuiTheme && tabPill.tabIcon !== ""
                       anchors.verticalCenter: parent.verticalCenter
                       textFormat: Text.PlainText
                       text: tabPill.tabIcon
                       color: tabPill.selected
-                        ? Commons.Color.background
+                        ? popup.tOnAccent
                         : (tabPill.tabBrandColor !== ""
                             ? tabPill.tabBrandColor
-                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78))
-                      font.family: Commons.Style.font.family
+                            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.78))
+                      font.family: popup.tFont
                       font.pixelSize: Math.max(11, Math.round((Commons.Style.font.body + 2) * popup.popupScaleFactor))
                     }
 
                     Text {
                       id: tabLabel
-                      visible: !tabPill.iconOnly || (modelData.id === "queue" && popup.queueItems.length > 0)
+                      visible: popup.isTuiTheme || !tabPill.iconOnly || (modelData.id === "queue" && popup.queueItems.length > 0)
                       anchors.verticalCenter: parent.verticalCenter
                       textFormat: Text.PlainText
-                      text: tabPill.iconOnly
-                        ? Commons.I18n.formatNumber(popup.queueItems.length)
-                        : (modelData.id === "queue" && popup.queueItems.length > 0
-                            ? modelData.label + " (" + Commons.I18n.formatNumber(popup.queueItems.length) + ")"
-                            : modelData.label)
-                      color: selected ? Commons.Color.background : Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      text: {
+                        if (popup.isTuiTheme) {
+                          var lbl = modelData.label
+                          return selected ? ("[" + lbl + "]") : lbl
+                        }
+                        if (tabPill.iconOnly) return Commons.I18n.formatNumber(popup.queueItems.length)
+                        return (modelData.id === "queue" && popup.queueItems.length > 0)
+                          ? modelData.label + " (" + Commons.I18n.formatNumber(popup.queueItems.length) + ")"
+                          : modelData.label
+                      }
+                      color: popup.isTuiTheme
+                        ? (selected ? popup.tAccent : (tabHover.containsMouse ? popup.tText : popup.tTextMuted))
+                        : (selected ? popup.tOnAccent : popup.tText)
+                      font.family: popup.tFont
                       font.pixelSize: Math.max(9, Math.round(Commons.Style.font.caption * popup.popupScaleFactor))
                       font.bold: selected
                     }
@@ -3538,20 +4489,20 @@ KeyboardPanel {
             anchors.verticalCenter: parent.verticalCenter
             width: tabStrip.dragWidth
             height: popup.sc(30)
-            radius: Commons.Style.cornerRadius
+            radius: popup.tRadius
             scale: 1.04
             color: tabStrip.dragSelected
-              ? Commons.Color.accent
-              : Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.96)
+              ? popup.tAccent
+              : Qt.rgba(popup.tBg.r, popup.tBg.g, popup.tBg.b, 0.96)
             border.width: 1
-            border.color: Commons.Color.accent
+            border.color: popup.tAccent
 
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: tabStrip.dragLabel
-              color: tabStrip.dragSelected ? Commons.Color.background : Commons.Color.accent
-              font.family: Commons.Style.font.family
+              color: tabStrip.dragSelected ? popup.tOnAccent : popup.tAccent
+              font.family: popup.tFont
               font.pixelSize: Math.max(11, Math.round((Commons.Style.font.body + 1) * popup.popupScaleFactor))
               font.bold: true
             }
@@ -3562,24 +4513,24 @@ KeyboardPanel {
             visible: tabStrip.overflows
             width: visible ? popup.sc(22) : 0
             height: popup.sc(30)
-            radius: Commons.Style.cornerRadius
+            radius: popup.tRadius
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             color: (tabFlick.canScrollRight && rightScrollArea.containsMouse)
-              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+              ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+              : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
 
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: Commons.I18n.rightToLeft ? "\u{F0141}" : "\u{F0142}"
               color: Qt.rgba(
-                Commons.Color.popups.text.r,
-                Commons.Color.popups.text.g,
-                Commons.Color.popups.text.b,
+                popup.tText.r,
+                popup.tText.g,
+                popup.tText.b,
                 tabFlick.canScrollRight ? 0.85 : 0.25
               )
-              font.family: Commons.Style.font.family
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.body
             }
 
@@ -3605,7 +4556,7 @@ KeyboardPanel {
           anchors.right: actionButtonsRow.left
           anchors.rightMargin: Commons.Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
-          color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+          color: popup.tBorder
         }
 
         Row {
@@ -3616,16 +4567,17 @@ KeyboardPanel {
 
           Rectangle {
             id: shuffleBtn
-            width: popup.sc(28); height: popup.sc(28); radius: width / 2
+            width: popup.sc(28); height: popup.sc(28)
+            radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
             color: popup.shuffleOn
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-              : (shufHover.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12) : "transparent")
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
+              : (shufHover.containsMouse ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12) : "transparent")
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: "\u{F049D}"
-              color: popup.shuffleOn ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
-              font.family: Commons.Style.font.family
+              color: popup.shuffleOn ? popup.tAccent : popup.tTextMuted
+              font.family: popup.tFont
               font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
             }
             MouseArea {
@@ -3644,17 +4596,18 @@ KeyboardPanel {
 
           Rectangle {
             id: repeatBtn
-            width: popup.sc(28); height: popup.sc(28); radius: width / 2
+            width: popup.sc(28); height: popup.sc(28)
+            radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
             readonly property bool repeatOn: popup.repeatMode.toLowerCase() !== "off"
             color: repeatOn
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-              : (repHover.containsMouse ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12) : "transparent")
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
+              : (repHover.containsMouse ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12) : "transparent")
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: popup.repeatMode.toLowerCase() === "one" ? "\u{F0458}" : "\u{F0456}"
-              color: parent.repeatOn ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
-              font.family: Commons.Style.font.family
+              color: parent.repeatOn ? popup.tAccent : popup.tTextMuted
+              font.family: popup.tFont
               font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
             }
             MouseArea {
@@ -3673,21 +4626,22 @@ KeyboardPanel {
 
           Rectangle {
             id: accountsBtn
-            width: popup.sc(28); height: popup.sc(28); radius: width / 2
+            width: popup.sc(28); height: popup.sc(28)
+            radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
             readonly property bool panelActive: popup.setupPanelMode === "accounts" || popup.setupPanelMode === "agent"
             color: panelActive
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
               : (acctsBtnHover.containsMouse
-                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+                  ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12)
                   : "transparent")
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
               text: "\u{F0004}"
               color: (accountsBtn.panelActive || popup.hasDisconnectedService)
-                ? Commons.Color.accent
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
-              font.family: Commons.Style.font.family
+                ? popup.tAccent
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.72)
+              font.family: popup.tFont
               font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
             }
             Rectangle {
@@ -3699,7 +4653,7 @@ KeyboardPanel {
               anchors.right: parent.right
               anchors.topMargin: Commons.Style.space(4)
               anchors.rightMargin: Commons.Style.space(4)
-              color: Commons.Color.accent
+              color: popup.tAccent
             }
             MouseArea {
               id: acctsBtnHover
@@ -3726,10 +4680,46 @@ KeyboardPanel {
           }
 
           Rectangle {
+            id: settingsBtn
+            width: popup.sc(28); height: popup.sc(28)
+            radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
+            readonly property bool panelActive: popup.setupPanelMode === "settings"
+            color: panelActive
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
+              : (settingsBtnHover.containsMouse
+                  ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12)
+                  : "transparent")
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "\u{F0493}"
+              color: settingsBtn.panelActive
+                ? popup.tAccent
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.72)
+              font.family: popup.tFont
+              font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
+            }
+            MouseArea {
+              id: settingsBtnHover
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: popup.showTip(settingsBtn, popup.tr("tooltip.settingsBtn", "Settings & Themes"))
+              onExited: popup.hideTip(settingsBtn)
+              onClicked: {
+                popup.hideTip(settingsBtn)
+                if (popup.setupPanelMode === "settings") popup.closeServiceSetup()
+                else popup.openSettings()
+              }
+            }
+          }
+
+          Rectangle {
             id: refreshBtn
-            width: popup.sc(28); height: popup.sc(28); radius: width / 2
+            width: popup.sc(28); height: popup.sc(28)
+            radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
             color: refHover.containsMouse
-              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+              ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12)
               : "transparent"
             Text {
               id: refreshIcon
@@ -3737,9 +4727,9 @@ KeyboardPanel {
               textFormat: Text.PlainText
               text: "\u{F0450}"
               color: (popup.loadingSnap || popup.loadingList)
-                ? Commons.Color.accent
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
-              font.family: Commons.Style.font.family
+                ? popup.tAccent
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.72)
+              font.family: popup.tFont
               font.pixelSize: Math.max(10, Math.round(Commons.Style.font.bodySmall * popup.popupScaleFactor))
 
               RotationAnimation on rotation {
@@ -3788,26 +4778,29 @@ KeyboardPanel {
             delegate: Rectangle {
               required property var modelData
               readonly property bool selected: popup.navSubTab === modelData.id
-              width: subRow.implicitWidth + Commons.Style.space(20)
-              height: Commons.Style.space(28)
-              radius: Commons.Style.cornerRadius
-              color: selected
-                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-                : (subHover.containsMouse
-                    ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04))
-              border.width: selected ? 1 : 0
-              border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
+              width: popup.isTuiTheme ? (subRow.implicitWidth + Commons.Style.space(8)) : (subRow.implicitWidth + Commons.Style.space(20))
+              height: popup.isTuiTheme ? Commons.Style.space(22) : Commons.Style.space(28)
+              radius: popup.tRadius
+              color: popup.isTuiTheme
+                ? "transparent"
+                : (selected
+                    ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
+                    : (subHover.containsMouse
+                        ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.10)
+                        : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.04)))
+              border.width: (!popup.isTuiTheme && selected) ? 1 : 0
+              border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.50)
 
               Row {
                 id: subRow
                 anchors.centerIn: parent
                 spacing: Commons.Style.space(5)
                 Text {
+                  visible: !popup.isTuiTheme
                   textFormat: Text.PlainText
                   text: modelData.icon
-                  color: selected ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
-                  font.family: Commons.Style.font.family
+                  color: selected ? popup.tAccent : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.65)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.bodySmall
                   anchors.verticalCenter: parent.verticalCenter
                 }
@@ -3816,14 +4809,14 @@ KeyboardPanel {
                   text: {
                     var base = modelData.label
                     if (modelData.id === "artists" && popup.navArtists && popup.navArtists.length > 0)
-                      return base + " (" + Commons.I18n.formatNumber(popup.navArtists.length) + ")"
-                    if (modelData.id === "albums" && popup.navAlbums && popup.navAlbums.length > 0)
-                      return base + " (" + Commons.I18n.formatNumber(popup.navAlbums.length) + ")"
-                    return base
+                      base = base + " (" + Commons.I18n.formatNumber(popup.navArtists.length) + ")"
+                    else if (modelData.id === "albums" && popup.navAlbums && popup.navAlbums.length > 0)
+                      base = base + " (" + Commons.I18n.formatNumber(popup.navAlbums.length) + ")"
+                    return popup.isTuiTheme ? (selected ? ("[" + base + "]") : base) : base
                   }
-                  color: selected ? Commons.Color.accent : Commons.Color.popups.text
-                  font.family: Commons.Style.font.family
-                  font.pixelSize: Commons.Style.font.bodySmall
+                  color: selected ? popup.tAccent : (popup.isTuiTheme ? (subHover.containsMouse ? popup.tText : popup.tTextMuted) : popup.tText)
+                  font.family: popup.tFont
+                  font.pixelSize: popup.isTuiTheme ? Commons.Style.font.caption : Commons.Style.font.bodySmall
                   font.bold: selected
                   anchors.verticalCenter: parent.verticalCenter
                 }
@@ -3858,15 +4851,15 @@ KeyboardPanel {
             id: backBtn
             width: backRow.implicitWidth + Commons.Style.space(18)
             height: Commons.Style.space(28)
-            radius: Commons.Style.cornerRadius
+            radius: popup.tRadius
             anchors.verticalCenter: parent.verticalCenter
             color: backArea.containsMouse
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.18)
+              : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06)
             border.width: 1
             border.color: backArea.containsMouse
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+              : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.16)
 
             Row {
               id: backRow
@@ -3875,8 +4868,8 @@ KeyboardPanel {
               Text {
                 textFormat: Text.PlainText
                 text: Commons.I18n.rightToLeft ? "\u{F0054}" : "\u{F004D}"
-                color: Commons.Color.popups.text
-                font.family: Commons.Style.font.family
+                color: popup.tText
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.bodySmall
                 anchors.verticalCenter: parent.verticalCenter
               }
@@ -3887,8 +4880,8 @@ KeyboardPanel {
                   : popup.tr("action.back", "Back")
                 elide: Text.ElideRight
                 width: Math.min(implicitWidth, Commons.Style.space(120))
-                color: Commons.Color.popups.text
-                font.family: Commons.Style.font.family
+                color: popup.tText
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.bodySmall
                 anchors.verticalCenter: parent.verticalCenter
               }
@@ -3904,7 +4897,7 @@ KeyboardPanel {
 
           AlbumArt {
             id: drillArt
-            visible: popup.drillMode === "album" && popup.drillAlbumArt !== ""
+            visible: !popup.isTuiTheme && popup.drillMode === "album" && popup.drillAlbumArt !== ""
             width: visible ? Commons.Style.space(30) : 0
             height: Commons.Style.space(30)
             anchors.verticalCenter: parent.verticalCenter
@@ -3912,10 +4905,10 @@ KeyboardPanel {
             activeLoad: popup.visible && visible
             cornerRadius: Commons.Style.space(6)
             fallbackIcon: "\u{F0025}"
-            fallbackIconColor: Commons.Color.accent
+            fallbackIconColor: popup.tAccent
             fallbackIconSize: Commons.Style.font.bodySmall
             borderWidth: 1
-            borderColor: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+            borderColor: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
           }
 
           Text {
@@ -3930,8 +4923,8 @@ KeyboardPanel {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             text: popup.drillName
-            color: Commons.Color.popups.text
-            font.family: Commons.Style.font.family
+            color: popup.tText
+            font.family: popup.tFont
             font.pixelSize: Commons.Style.font.body
             font.bold: true
           }
@@ -3941,15 +4934,15 @@ KeyboardPanel {
             visible: popup.drillMode === "playlist" && popup.drillHiddenCount > 0
             width: visible ? hiddenToggleRow.implicitWidth + Commons.Style.space(14) : 0
             height: Commons.Style.space(26)
-            radius: Commons.Style.cornerRadius
+            radius: popup.tRadius
             anchors.verticalCenter: parent.verticalCenter
             color: popup.showHiddenTracks
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.24)
               : (hiddenToggleArea.containsMouse
-                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08))
+                  ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                  : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08))
             border.width: popup.showHiddenTracks ? 1 : 0
-            border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+            border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
 
             Row {
               id: hiddenToggleRow
@@ -3958,16 +4951,16 @@ KeyboardPanel {
               Text {
                 textFormat: Text.PlainText
                 text: popup.showHiddenTracks ? "\u{F0208}" : "\u{F0209}"
-                color: popup.showHiddenTracks ? Commons.Color.accent : Commons.Color.popups.text
-                font.family: Commons.Style.font.family
+                color: popup.showHiddenTracks ? popup.tAccent : popup.tText
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.caption
                 anchors.verticalCenter: parent.verticalCenter
               }
               Text {
                 textFormat: Text.PlainText
                 text: Commons.I18n.formatNumber(popup.drillHiddenCount)
-                color: popup.showHiddenTracks ? Commons.Color.accent : Commons.Color.popups.text
-                font.family: Commons.Style.font.family
+                color: popup.showHiddenTracks ? popup.tAccent : popup.tText
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.caption
                 font.bold: popup.showHiddenTracks
                 anchors.verticalCenter: parent.verticalCenter
@@ -4020,11 +5013,14 @@ KeyboardPanel {
           Rectangle {
             id: playAllBtn
             visible: popup.drillMode === "playlist" || popup.drillMode === "album"
+            readonly property bool kbFocused: popup.kbPlayAllFocused && visible
             width: visible ? playAllRow.implicitWidth + Commons.Style.space(18) : 0
             height: Commons.Style.space(28)
-            radius: Commons.Style.cornerRadius
+            radius: popup.tRadius
             anchors.verticalCenter: parent.verticalCenter
-            color: playAllArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+            color: (playAllArea.containsMouse || kbFocused) ? Qt.lighter(popup.tAccent, 1.15) : popup.tAccent
+            border.width: kbFocused ? 2 : 0
+            border.color: popup.tText
 
             Row {
               id: playAllRow
@@ -4032,17 +5028,18 @@ KeyboardPanel {
               spacing: Commons.Style.space(4)
               Text {
                 textFormat: Text.PlainText
-                text: "\u{F040A}"
-                color: Commons.Color.background
-                font.family: Commons.Style.font.family
+                text: playAllBtn.kbFocused ? ">" : "\u{F040A}"
+                color: popup.tOnAccent
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.bodySmall
+                font.bold: playAllBtn.kbFocused
                 anchors.verticalCenter: parent.verticalCenter
               }
               Text {
                 textFormat: Text.PlainText
                 text: popup.tr("action.playAll", "Play all")
-                color: Commons.Color.background
-                font.family: Commons.Style.font.family
+                color: popup.tOnAccent
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.bodySmall
                 font.bold: true
                 anchors.verticalCenter: parent.verticalCenter
@@ -4066,7 +5063,7 @@ KeyboardPanel {
           anchors.right: parent.right
           anchors.bottom: parent.bottom
           height: 1
-          color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.11)
+          color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.11)
         }
       }
 
@@ -4088,14 +5085,16 @@ KeyboardPanel {
           anchors.rightMargin: (hiddenPlaylistsToggleBtn.visible || sortPlaylistsBtn.visible || newPlaylistBtn.visible) ? Commons.Style.space(6) : 0
           anchors.top: parent.top
           anchors.bottom: parent.bottom
-          radius: Commons.Style.cornerRadius
-          color: searchInput.activeFocus
-            ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
-          border.width: 1
+          radius: popup.tRadius
+          color: popup.tCustom
+            ? popup.tSurface
+            : (searchInput.activeFocus
+                ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.09)
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05))
+          border.width: popup.tBorderWidth
           border.color: searchInput.activeFocus
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.68)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+            ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.75)
+            : popup.tBorder
 
           MouseArea {
             anchors.fill: parent
@@ -4114,9 +5113,9 @@ KeyboardPanel {
               textFormat: Text.PlainText
               text: "\u{F0349}"
               color: (searchInput.activeFocus || popup.searchActive || popup.searching)
-                ? Commons.Color.accent
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.55)
-              font.family: Commons.Style.font.family
+                ? popup.tAccent
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.55)
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.bodySmall
             }
 
@@ -4142,8 +5141,8 @@ KeyboardPanel {
                       ? popup.tr("search.placeholderPodcastAll", "Search Podcasts (Spotify, YouTube, RSS)…")
                       : popup.tr("search.placeholderPodcastYt", "Search Podcasts (YouTube & RSS)…"))
                   : popup.tr("search.placeholder", "Search %1…").arg(popup.providerLabel(popup.activeTab, popup.activeTab))
-                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
-                font.family: Commons.Style.font.family
+                color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.42)
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.bodySmall
               }
 
@@ -4152,10 +5151,10 @@ KeyboardPanel {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
                 anchors.right: parent.right
-                color: Commons.Color.popups.text
-                selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
-                selectedTextColor: Commons.Color.popups.text
-                font.family: Commons.Style.font.family
+                color: popup.tText
+                selectionColor: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.35)
+                selectedTextColor: popup.tText
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.bodySmall
                 selectByMouse: true
                 maximumLength: 120
@@ -4169,13 +5168,32 @@ KeyboardPanel {
                     searchDebounceTimer.stop()
                   }
                 }
-                onAccepted: popup.submitSearch(text)
+                onAccepted: {
+                  popup.submitSearch(text)
+                  card.forceActiveFocus()
+                }
+                Keys.onPressed: function(event) {
+                  if (event.key === Qt.Key_F && (event.modifiers & Qt.AltModifier) && popup.showPodcastFilter) {
+                    popup.cyclePodcastFilter()
+                    event.accepted = true
+                  }
+                }
+                Keys.onDownPressed: function(event) {
+                  event.accepted = true
+                  card.forceActiveFocus()
+                  popup.kbIndex = 0
+                  popup.clampKbIndex()
+                }
                 Keys.onEscapePressed: function(event) {
                   event.accepted = true
                   if (popup.contextMenuOpen) popup.closeContextMenu()
                   else if (popup.creatingPlaylist) popup.cancelCreatePlaylist()
-                  else if (text !== "" || popup.searchActive) popup.clearSearch()
-                  else popup.close()
+                  else if (text !== "" || popup.searchActive) {
+                    popup.clearSearch()
+                    card.forceActiveFocus()
+                  } else {
+                    card.forceActiveFocus()
+                  }
                 }
               }
             }
@@ -4188,15 +5206,15 @@ KeyboardPanel {
               radius: width / 2
               anchors.verticalCenter: parent.verticalCenter
               color: clearSearchArea.containsMouse
-                ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.16)
                 : "transparent"
 
               Text {
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
                 text: "\u{F0156}"
-                color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
-                font.family: Commons.Style.font.family
+                color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.72)
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.caption
               }
 
@@ -4220,18 +5238,18 @@ KeyboardPanel {
               visible: searchInput.text.trim() !== ""
               width: visible ? Commons.Style.space(22) : 0
               height: Commons.Style.space(22)
-              radius: Math.max(4, Commons.Style.cornerRadius - 2)
+              radius: (popup.tCustom ? popup.tRadius : Math.max(4, popup.tRadius - 2))
               anchors.verticalCenter: parent.verticalCenter
               color: goSearchArea.containsMouse
-                ? Qt.lighter(Commons.Color.accent, 1.1)
-                : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                ? Qt.lighter(popup.tAccent, 1.1)
+                : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
 
               Text {
                 anchors.centerIn: parent
                 textFormat: Text.PlainText
                 text: "\u{F0349}"
-                color: goSearchArea.containsMouse ? Commons.Color.background : Commons.Color.accent
-                font.family: Commons.Style.font.family
+                color: goSearchArea.containsMouse ? popup.tOnAccent : popup.tAccent
+                font.family: popup.tFont
                 font.pixelSize: Commons.Style.font.caption
               }
 
@@ -4261,16 +5279,16 @@ KeyboardPanel {
           anchors.top: parent.top
           anchors.bottom: parent.bottom
           width: visible ? Math.max(Commons.Style.space(52), hiddenPlToggleRow.implicitWidth + Commons.Style.space(22)) : 0
-          radius: Commons.Style.cornerRadius
+          radius: popup.tRadius
           color: popup.showHiddenPlaylists
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+            ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.24)
             : (hiddenPlToggleArea.containsMouse
-                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
+                ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.16)
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06))
           border.width: 1
           border.color: (popup.showHiddenPlaylists || hiddenPlToggleArea.containsMouse)
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+            ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
           Row {
             id: hiddenPlToggleRow
@@ -4279,16 +5297,16 @@ KeyboardPanel {
             Text {
               textFormat: Text.PlainText
               text: popup.showHiddenPlaylists ? "\u{F0208}" : "\u{F0209}"
-              color: popup.showHiddenPlaylists ? Commons.Color.accent : Commons.Color.popups.text
-              font.family: Commons.Style.font.family
+              color: popup.showHiddenPlaylists ? popup.tAccent : popup.tText
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.caption
               anchors.verticalCenter: parent.verticalCenter
             }
             Text {
               textFormat: Text.PlainText
               text: Commons.I18n.formatNumber(popup.currentHiddenPlaylistsCount)
-              color: popup.showHiddenPlaylists ? Commons.Color.accent : Commons.Color.popups.text
-              font.family: Commons.Style.font.family
+              color: popup.showHiddenPlaylists ? popup.tAccent : popup.tText
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.caption
               font.bold: popup.showHiddenPlaylists
               anchors.verticalCenter: parent.verticalCenter
@@ -4348,16 +5366,16 @@ KeyboardPanel {
           anchors.top: parent.top
           anchors.bottom: parent.bottom
           width: visible ? (showSortLabel ? Math.max(Commons.Style.space(82), sortBtnRow.implicitWidth + Commons.Style.space(26)) : Commons.Style.space(48)) : 0
-          radius: Commons.Style.cornerRadius
+          radius: popup.tRadius
           color: sortActive
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+            ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
             : (sortPlArea.containsMouse
-                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
+                ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.16)
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06))
           border.width: 1
           border.color: (sortActive || sortPlArea.containsMouse)
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+            ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
           Row {
             id: sortBtnRow
@@ -4369,9 +5387,9 @@ KeyboardPanel {
               textFormat: Text.PlainText
               text: popup.playlistSortIcon(popup.currentPlaylistSortMode)
               color: (sortPlaylistsBtn.sortActive || sortPlArea.containsMouse)
-                ? Commons.Color.accent
-                : Commons.Color.popups.text
-              font.family: Commons.Style.font.family
+                ? popup.tAccent
+                : popup.tText
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.body
             }
 
@@ -4381,9 +5399,9 @@ KeyboardPanel {
               textFormat: Text.PlainText
               text: popup.tr("action.sort", "Sort")
               color: (sortPlaylistsBtn.sortActive || sortPlArea.containsMouse)
-                ? Commons.Color.accent
-                : Commons.Color.popups.text
-              font.family: Commons.Style.font.family
+                ? popup.tAccent
+                : popup.tText
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.bodySmall
               font.bold: sortPlaylistsBtn.sortActive
             }
@@ -4417,25 +5435,25 @@ KeyboardPanel {
           anchors.top: parent.top
           anchors.bottom: parent.bottom
           width: visible ? Commons.Style.space(32) : 0
-          radius: Commons.Style.cornerRadius
+          radius: popup.tRadius
           color: popup.creatingPlaylist
-            ? Commons.Color.accent
+            ? popup.tAccent
             : (newPlArea.containsMouse
-                ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06))
+                ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.20)
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06))
           border.width: 1
           border.color: (popup.creatingPlaylist || newPlArea.containsMouse)
-            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+            ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
           Text {
             anchors.centerIn: parent
             textFormat: Text.PlainText
             text: popup.creatingPlaylist ? "\u{F0156}" : "\u{F0415}"
             color: popup.creatingPlaylist
-              ? Commons.Color.background
-              : (newPlArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text)
-            font.family: Commons.Style.font.family
+              ? popup.tOnAccent
+              : (newPlArea.containsMouse ? popup.tAccent : popup.tText)
+            font.family: popup.tFont
             font.pixelSize: Commons.Style.font.bodySmall
           }
 
@@ -4461,10 +5479,10 @@ KeyboardPanel {
         visible: popup.showCreateBar
         width: parent.width
         height: visible ? Commons.Style.space(30) : 0
-        radius: Commons.Style.cornerRadius
-        color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.08)
+        radius: popup.tRadius
+        color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.08)
         border.width: 1
-        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.52)
+        border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.52)
 
         MouseArea {
           anchors.fill: parent
@@ -4482,8 +5500,8 @@ KeyboardPanel {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: "\u{F0CB8}"
-            color: Commons.Color.accent
-            font.family: Commons.Style.font.family
+            color: popup.tAccent
+            font.family: popup.tFont
             font.pixelSize: Commons.Style.font.bodySmall
           }
 
@@ -4500,8 +5518,8 @@ KeyboardPanel {
               elide: Text.ElideRight
               textFormat: Text.PlainText
               text: popup.tr("playlist.createPlaceholder", "New %1 playlist name…").arg(popup.providerLabel(popup.activeTab, popup.activeTab))
-              color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.48)
-              font.family: Commons.Style.font.family
+              color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.48)
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.bodySmall
             }
 
@@ -4510,10 +5528,10 @@ KeyboardPanel {
               anchors.verticalCenter: parent.verticalCenter
               anchors.left: parent.left
               anchors.right: parent.right
-              color: Commons.Color.popups.text
-              selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
-              selectedTextColor: Commons.Color.popups.text
-              font.family: Commons.Style.font.family
+              color: popup.tText
+              selectionColor: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.35)
+              selectedTextColor: popup.tText
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.bodySmall
               selectByMouse: true
               maximumLength: 80
@@ -4530,11 +5548,11 @@ KeyboardPanel {
             readonly property bool canSubmit: newPlaylistInput.text.trim() !== ""
             width: createPlSubmitLabel.implicitWidth + Commons.Style.space(14)
             height: Commons.Style.space(22)
-            radius: Math.max(4, Commons.Style.cornerRadius - 2)
+            radius: (popup.tCustom ? popup.tRadius : Math.max(4, popup.tRadius - 2))
             anchors.verticalCenter: parent.verticalCenter
             color: canSubmit
-              ? (createPlSubmitArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+              ? (createPlSubmitArea.containsMouse ? Qt.lighter(popup.tAccent, 1.1) : popup.tAccent)
+              : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08)
 
             Text {
               id: createPlSubmitLabel
@@ -4542,9 +5560,9 @@ KeyboardPanel {
               textFormat: Text.PlainText
               text: popup.tr("action.create", "Create")
               color: createPlSubmitBtn.canSubmit
-                ? Commons.Color.background
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
-              font.family: Commons.Style.font.family
+                ? popup.tOnAccent
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.42)
+              font.family: popup.tFont
               font.pixelSize: Commons.Style.font.caption
               font.bold: true
             }
@@ -4594,18 +5612,20 @@ KeyboardPanel {
               readonly property string pfColor: modelData.id === "podcast"
                 ? popup.sourceBrandColor("rss")
                 : (modelData.id !== "all" ? popup.sourceBrandColor(modelData.id) : "")
-              width: pfRow.implicitWidth + Commons.Style.space(18)
-              height: Commons.Style.space(26)
-              radius: height / 2
-              color: selected
-                ? Commons.Color.accent
-                : (pfHover.containsMouse
-                    ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05))
-              border.width: 1
+              width: popup.isTuiTheme ? (pfRow.implicitWidth + Commons.Style.space(8)) : (pfRow.implicitWidth + Commons.Style.space(18))
+              height: popup.isTuiTheme ? Commons.Style.space(22) : Commons.Style.space(26)
+              radius: popup.isTuiTheme ? 0 : (height / 2)
+              color: popup.isTuiTheme
+                ? "transparent"
+                : (selected
+                    ? popup.tAccent
+                    : (pfHover.containsMouse
+                        ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12)
+                        : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)))
+              border.width: popup.isTuiTheme ? 0 : 1
               border.color: selected
-                ? Commons.Color.accent
-                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+                ? popup.tAccent
+                : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
               Row {
                 id: pfRow
@@ -4613,14 +5633,14 @@ KeyboardPanel {
                 spacing: Commons.Style.space(5)
 
                 Text {
-                  visible: pfIcon !== ""
+                  visible: !popup.isTuiTheme && pfIcon !== ""
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: pfIcon
                   color: selected
-                    ? Commons.Color.background
-                    : (pfColor !== "" ? pfColor : Commons.Color.popups.text)
-                  font.family: Commons.Style.font.family
+                    ? popup.tOnAccent
+                    : (pfColor !== "" ? pfColor : popup.tText)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.caption + 2
                 }
 
@@ -4628,9 +5648,13 @@ KeyboardPanel {
                   id: pfLabel
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
-                  text: modelData.label
-                  color: selected ? Commons.Color.background : Commons.Color.popups.text
-                  font.family: Commons.Style.font.family
+                  text: popup.isTuiTheme
+                    ? (selected ? ("[" + modelData.label + "]") : modelData.label)
+                    : modelData.label
+                  color: popup.isTuiTheme
+                    ? (selected ? popup.tAccent : (pfHover.containsMouse ? popup.tText : popup.tTextMuted))
+                    : (selected ? popup.tOnAccent : popup.tText)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.caption
                   font.bold: selected
                 }
@@ -4641,7 +5665,10 @@ KeyboardPanel {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: popup.podcastSearchFilter = modelData.id
+                onClicked: {
+                  popup.podcastSearchFilter = modelData.id
+                  card.forceActiveFocus()
+                }
               }
             }
           }
@@ -4669,7 +5696,7 @@ KeyboardPanel {
         property string dragTitle: ""
         property string dragMeta: ""
         property string dragArtUrl: ""
-        readonly property real rowPitch: Commons.Style.space(50)
+        readonly property real rowPitch: popup.isTuiTheme ? Commons.Style.space(30) : Commons.Style.space(50)
 
         function updateDragTarget(pointerY) {
           if (dragSettling) return
@@ -4773,8 +5800,8 @@ KeyboardPanel {
             if (popup.currentRowKind === "track") return popup.tr("status.emptyTracks", "No tracks found")
             return popup.tr("status.emptyPlaylists", "No playlists found")
           }
-          color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.6)
-          font.family: Commons.Style.font.family
+          color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.6)
+          font.family: popup.tFont
           font.pixelSize: Commons.Style.font.body
         }
 
@@ -4783,10 +5810,14 @@ KeyboardPanel {
           id: setupCardPanel
           visible: popup.showingSetupCard
           anchors.fill: parent
-          radius: Commons.Style.cornerRadius + 2
-          color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.045)
-          border.width: 1
-          border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+          radius: popup.tCustom ? popup.tRadius : (Commons.Style.cornerRadius + 2)
+          color: popup.tCustom
+            ? popup.tSurface
+            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.045)
+          border.width: popup.tBorderWidth
+          border.color: popup.tCustom
+            ? popup.tBorder
+            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12)
           clip: true
 
           Flickable {
@@ -4812,24 +5843,26 @@ KeyboardPanel {
                   height: Commons.Style.space(34)
                   radius: Commons.Style.space(8)
                   anchors.verticalCenter: parent.verticalCenter
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                  color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08)
                   border.width: 1
-                  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: popup.activeSetupService === "settings"
                       ? "\u{F0493}"
-                      : (popup.activeSetupService === "agent"
-                          ? "\u{F06A9}"
-                          : (popup.activeSetupService === "accounts"
-                              ? "\u{F0004}"
-                              : (popup.sourceIcon(popup.activeSetupService) || "\u{F0004}")))
-                    color: (popup.activeSetupService === "settings" || popup.activeSetupService === "accounts" || popup.activeSetupService === "agent")
-                      ? Commons.Color.accent
-                      : (popup.sourceBrandColor(popup.activeSetupService) || Commons.Color.accent)
-                    font.family: Commons.Style.font.family
+                      : (popup.activeSetupService === "shortcuts"
+                          ? "\u{F030C}"
+                          : (popup.activeSetupService === "agent"
+                              ? "\u{F06A9}"
+                              : (popup.activeSetupService === "accounts"
+                                  ? "\u{F0004}"
+                                  : (popup.sourceIcon(popup.activeSetupService) || "\u{F0004}"))))
+                    color: (popup.activeSetupService === "settings" || popup.activeSetupService === "shortcuts" || popup.activeSetupService === "accounts" || popup.activeSetupService === "agent")
+                      ? popup.tAccent
+                      : (popup.sourceBrandColor(popup.activeSetupService) || popup.tAccent)
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.subtitle + 2
                   }
                 }
@@ -4848,6 +5881,7 @@ KeyboardPanel {
                     elide: Text.ElideRight
                     text: {
                       if (popup.activeSetupService === "settings") return popup.tr("settings.title", "Cliamp Settings")
+                      if (popup.activeSetupService === "shortcuts") return popup.tr("shortcuts.title", "Keyboard Controls")
                       if (popup.activeSetupService === "agent") return popup.tr("setup.agentTitle", "Agent-Assisted Setup")
                       if (popup.activeSetupService === "accounts") return popup.tr("setup.accountsTitle", "Accounts & Services")
                       if (popup.activeSetupService === "spotify") return popup.tr("setup.spotifyTitle", "Connect Spotify")
@@ -4855,8 +5889,8 @@ KeyboardPanel {
                       if (popup.activeSetupService === "navidrome") return popup.tr("setup.navidromeTitle", "Connect Navidrome")
                       return popup.tr("setup.accountsTitle", "Accounts & Services")
                     }
-                    color: Commons.Color.popups.text
-                    font.family: Commons.Style.font.family
+                    color: popup.tText
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.body + 1
                     font.bold: true
                   }
@@ -4867,6 +5901,7 @@ KeyboardPanel {
                     wrapMode: Text.WordWrap
                     text: {
                       if (popup.activeSetupService === "settings") return popup.tr("settings.sub", "Customize the quickbar and popup for this machine (saved automatically).")
+                      if (popup.activeSetupService === "shortcuts") return popup.tr("shortcuts.sub", "Navigate and control Cliamp right from the keyboard.")
                       if (popup.activeSetupService === "agent") return popup.tr("setup.agentSub", "Let your AI coding agent guide you through connecting Spotify & YouTube Music on a fresh install.")
                       if (popup.activeSetupService === "accounts") return popup.tr("setup.accountsSub", "Sign into your music services to browse playlists, search, and play.")
                       if (popup.activeSetupService === "spotify") return popup.tr("setup.spotifySub", "Sign in with Spotify to browse playlists, search artists & podcasts, and play.")
@@ -4874,8 +5909,8 @@ KeyboardPanel {
                       if (popup.activeSetupService === "navidrome") return popup.tr("setup.navidromeSub", "Enter your Navidrome / Subsonic server details to connect.")
                       return ""
                     }
-                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.62)
-                    font.family: Commons.Style.font.family
+                    color: popup.tTextMuted
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.caption
                   }
                 }
@@ -4885,15 +5920,15 @@ KeyboardPanel {
                   visible: popup.setupPanelMode !== ""
                   width: visible ? setupBackRow.implicitWidth + Commons.Style.space(16) : 0
                   height: Commons.Style.space(26)
-                  radius: Commons.Style.cornerRadius
+                  radius: popup.tRadius
                   anchors.verticalCenter: parent.verticalCenter
                   color: setupBackArea.containsMouse
-                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
-                  border.width: 1
+                    ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.18)
+                    : (popup.tCustom ? popup.tBg : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06))
+                  border.width: popup.tBorderWidth
                   border.color: setupBackArea.containsMouse
-                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                    ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+                    : popup.tBorder
 
                   Row {
                     id: setupBackRow
@@ -4902,16 +5937,16 @@ KeyboardPanel {
                     Text {
                       textFormat: Text.PlainText
                       text: "\u{F004D}"
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                       anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
                       textFormat: Text.PlainText
                       text: popup.tr("action.back", "Back")
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                       anchors.verticalCenter: parent.verticalCenter
                     }
@@ -4932,7 +5967,7 @@ KeyboardPanel {
                 visible: popup.errorText !== ""
                 width: parent.width
                 height: visible ? setupErrLabel.implicitHeight + Commons.Style.space(10) : 0
-                radius: Commons.Style.cornerRadius
+                radius: popup.tRadius
                 color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.16)
                 border.width: 1
                 border.color: Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.45)
@@ -4945,7 +5980,7 @@ KeyboardPanel {
                   textFormat: Text.PlainText
                   text: popup.errorText
                   color: Commons.Color.urgent
-                  font.family: Commons.Style.font.family
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.caption
                 }
               }
@@ -4968,14 +6003,14 @@ KeyboardPanel {
                     readonly property bool isConn: popup.isServiceConnected(modelData.id)
                     width: parent.width
                     height: Commons.Style.space(44)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: acctRowArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.09)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.04)
                     border.width: 1
                     border.color: acctRowArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.45)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.10)
 
                     MouseArea {
                       id: acctRowArea
@@ -4995,8 +6030,8 @@ KeyboardPanel {
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: popup.sourceIcon(modelData.id)
-                        color: popup.sourceBrandColor(modelData.id) || Commons.Color.accent
-                        font.family: Commons.Style.font.family
+                        color: popup.sourceBrandColor(modelData.id) || popup.tAccent
+                        font.family: popup.tFont
                         font.pixelSize: Commons.Style.font.subtitle + 1
                       }
 
@@ -5010,8 +6045,8 @@ KeyboardPanel {
                           textFormat: Text.PlainText
                           elide: Text.ElideRight
                           text: modelData.label
-                          color: Commons.Color.popups.text
-                          font.family: Commons.Style.font.family
+                          color: popup.tText
+                          font.family: popup.tFont
                           font.pixelSize: Commons.Style.font.body
                           font.bold: true
                         }
@@ -5020,8 +6055,8 @@ KeyboardPanel {
                           textFormat: Text.PlainText
                           elide: Text.ElideRight
                           text: popup.serviceDetail(modelData.id) || (isConn ? popup.tr("setup.connected", "Connected") : popup.tr("setup.notConnected", "Not connected"))
-                          color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.56)
-                          font.family: Commons.Style.font.family
+                          color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.56)
+                          font.family: popup.tFont
                           font.pixelSize: Commons.Style.font.caption
                         }
                       }
@@ -5032,18 +6067,18 @@ KeyboardPanel {
                         height: Commons.Style.space(24)
                         radius: height / 2
                         color: isConn
-                          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
-                          : Commons.Color.accent
+                          ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.18)
+                          : popup.tAccent
                         border.width: isConn ? 1 : 0
-                        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
+                        border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.50)
 
                         Text {
                           id: acctStatusLabel
                           anchors.centerIn: parent
                           textFormat: Text.PlainText
                           text: isConn ? popup.tr("setup.configure", "Manage") : popup.tr("setup.connectBtn", "Connect")
-                          color: isConn ? Commons.Color.accent : Commons.Color.background
-                          font.family: Commons.Style.font.family
+                          color: isConn ? popup.tAccent : popup.tOnAccent
+                          font.family: popup.tFont
                           font.pixelSize: Commons.Style.font.caption
                           font.bold: true
                         }
@@ -5060,16 +6095,16 @@ KeyboardPanel {
                   Rectangle {
                     width: acctAgentLbl.implicitWidth + Commons.Style.space(22)
                     height: Commons.Style.space(32)
-                    radius: Commons.Style.cornerRadius
-                    color: acctAgentArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+                    radius: popup.tRadius
+                    color: acctAgentArea.containsMouse ? Qt.lighter(popup.tAccent, 1.1) : popup.tAccent
 
                     Text {
                       id: acctAgentLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
-                      color: Commons.Color.background
-                      font.family: Commons.Style.font.family
+                      color: popup.tOnAccent
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                       font.bold: true
                     }
@@ -5085,22 +6120,22 @@ KeyboardPanel {
                   Rectangle {
                     width: fullSetupLbl.implicitWidth + Commons.Style.space(20)
                     height: Commons.Style.space(32)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: fullSetupArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.20)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.07)
                     border.width: 1
                     border.color: fullSetupArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
                     Text {
                       id: fullSetupLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F018D}  " + popup.tr("setup.cliampSetup", "Full Cliamp Setup")
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5115,22 +6150,22 @@ KeyboardPanel {
                   Rectangle {
                     width: refAcctsLbl.implicitWidth + Commons.Style.space(20)
                     height: Commons.Style.space(32)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: refAcctsArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.20)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.07)
                     border.width: 1
                     border.color: refAcctsArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
                     Text {
                       id: refAcctsLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F0450}  " + popup.tr("setup.refreshStatus", "Refresh status")
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5157,8 +6192,8 @@ KeyboardPanel {
                   text: popup.isServiceConnected("spotify")
                     ? popup.tr("setup.spotifyConnectedInfo", "Connected (%1). Re-run setup or reset credentials to switch Spotify accounts.").arg(popup.serviceDetail("spotify"))
                     : popup.tr("setup.spotifySteps", "Click below to launch Cliamp's guided Spotify login in a terminal window. Once signed in, click \"I'm Done — Refresh\".")
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
-                  font.family: Commons.Style.font.family
+                  color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.72)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.bodySmall
                 }
 
@@ -5168,16 +6203,16 @@ KeyboardPanel {
                   Rectangle {
                     width: spSignLbl.implicitWidth + Commons.Style.space(24)
                     height: Commons.Style.space(34)
-                    radius: Commons.Style.cornerRadius
-                    color: spSignArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+                    radius: popup.tRadius
+                    color: spSignArea.containsMouse ? Qt.lighter(popup.tAccent, 1.1) : popup.tAccent
 
                     Text {
                       id: spSignLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F04C7}  " + popup.tr("setup.signInSpotify", "Sign in with Spotify")
-                      color: Commons.Color.background
-                      font.family: Commons.Style.font.family
+                      color: popup.tOnAccent
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                       font.bold: true
                     }
@@ -5193,22 +6228,22 @@ KeyboardPanel {
                   Rectangle {
                     width: spDoneLbl.implicitWidth + Commons.Style.space(20)
                     height: Commons.Style.space(34)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: spDoneArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.20)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.07)
                     border.width: 1
                     border.color: spDoneArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.16)
 
                     Text {
                       id: spDoneLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F0450}  " + popup.tr("setup.doneRefresh", "I'm Done — Refresh")
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                     }
                     MouseArea {
@@ -5228,20 +6263,20 @@ KeyboardPanel {
                   Rectangle {
                     width: spAgentLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: spAgentArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.26)
-                      : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.26)
+                      : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.15)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                    border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
 
                     Text {
                       id: spAgentLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
-                      color: Commons.Color.accent
-                      font.family: Commons.Style.font.family
+                      color: popup.tAccent
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                       font.bold: true
                     }
@@ -5257,20 +6292,20 @@ KeyboardPanel {
                   Rectangle {
                     width: spCopyLbl.implicitWidth + Commons.Style.space(16)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: spCopyArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                    border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: spCopyLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F018F}  " + popup.tr("setup.copyPrompt", "Copy Prompt")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5285,20 +6320,20 @@ KeyboardPanel {
                   Rectangle {
                     width: spPairLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: spPairArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                    border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: spPairLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: popup.tr("setup.spotifyPair", "Pair via Spotify Connect")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5313,22 +6348,22 @@ KeyboardPanel {
                   Rectangle {
                     width: spResetLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: spResetArea.containsMouse
                       ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.22)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
                     border.color: spResetArea.containsMouse
                       ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.55)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: spResetLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: popup.tr("setup.spotifyReset", "Reset Login")
-                      color: spResetArea.containsMouse ? Commons.Color.urgent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
-                      font.family: Commons.Style.font.family
+                      color: spResetArea.containsMouse ? Commons.Color.urgent : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.80)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5354,22 +6389,22 @@ KeyboardPanel {
                   Rectangle {
                     width: ytOpenLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(30)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: ytOpenArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.20)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06)
                     border.width: 1
                     border.color: ytOpenArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
                     Text {
                       id: ytOpenLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F05C3}  " + popup.tr("setup.openYtMusicWeb", "1. Open music.youtube.com")
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5385,8 +6420,8 @@ KeyboardPanel {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: popup.tr("setup.ytSignInHint", "(sign in if needed)")
-                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
-                    font.family: Commons.Style.font.family
+                    color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.50)
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.caption
                   }
                 }
@@ -5395,8 +6430,8 @@ KeyboardPanel {
                   width: parent.width
                   textFormat: Text.PlainText
                   text: popup.tr("setup.ytPickBrowser", "2. Connect using your browser's session:")
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.72)
-                  font.family: Commons.Style.font.family
+                  color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.72)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.caption
                 }
 
@@ -5418,17 +6453,17 @@ KeyboardPanel {
                       readonly property bool primary: !!modelData.isDefault
                       width: brLbl.implicitWidth + Commons.Style.space(22)
                       height: Commons.Style.space(32)
-                      radius: Commons.Style.cornerRadius
+                      radius: popup.tRadius
                       opacity: popup.connectingService ? 0.6 : 1.0
                       color: primary
-                        ? (brArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent)
+                        ? (brArea.containsMouse ? Qt.lighter(popup.tAccent, 1.1) : popup.tAccent)
                         : (brArea.containsMouse
-                            ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07))
+                            ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
+                            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.07))
                       border.width: primary ? 0 : 1
                       border.color: brArea.containsMouse
-                        ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.60)
-                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                        ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.60)
+                        : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.16)
 
                       Text {
                         id: brLbl
@@ -5437,8 +6472,8 @@ KeyboardPanel {
                         text: primary
                           ? popup.tr("setup.useBrowserDefault", "Use %1").arg(modelData.label)
                           : modelData.label
-                        color: primary ? Commons.Color.background : Commons.Color.popups.text
-                        font.family: Commons.Style.font.family
+                        color: primary ? popup.tOnAccent : popup.tText
+                        font.family: popup.tFont
                         font.pixelSize: Commons.Style.font.bodySmall
                         font.bold: primary
                       }
@@ -5462,20 +6497,20 @@ KeyboardPanel {
                   Rectangle {
                     width: ytAgentLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: ytAgentArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.26)
-                      : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.26)
+                      : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.15)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                    border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
 
                     Text {
                       id: ytAgentLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
-                      color: Commons.Color.accent
-                      font.family: Commons.Style.font.family
+                      color: popup.tAccent
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                       font.bold: true
                     }
@@ -5491,20 +6526,20 @@ KeyboardPanel {
                   Rectangle {
                     width: ytCopyLbl.implicitWidth + Commons.Style.space(16)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: ytCopyArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                    border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: ytCopyLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F018F}  " + popup.tr("setup.copyPrompt", "Copy Prompt")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5519,20 +6554,20 @@ KeyboardPanel {
                   Rectangle {
                     width: ytCliLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: ytCliArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                    border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: ytCliLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F018D}  " + popup.tr("setup.cliWizard", "CLI Setup Wizard")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5547,20 +6582,20 @@ KeyboardPanel {
                   Rectangle {
                     width: ytRefLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: ytRefArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                    border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: ytRefLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F0450}  " + popup.tr("setup.refreshStatus", "Refresh status")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5583,14 +6618,14 @@ KeyboardPanel {
                 Rectangle {
                   width: parent.width
                   height: Commons.Style.space(32)
-                  radius: Commons.Style.cornerRadius
+                  radius: popup.tRadius
                   color: navUrlInput.activeFocus
-                    ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                    ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.09)
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                   border.width: 1
                   border.color: navUrlInput.activeFocus
-                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+                    ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
                   Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -5600,8 +6635,8 @@ KeyboardPanel {
                     visible: navUrlInput.text === ""
                     textFormat: Text.PlainText
                     text: popup.tr("setup.navUrlPlaceholder", "Server URL (e.g. http://192.168.1.10:4533)")
-                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
-                    font.family: Commons.Style.font.family
+                    color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.42)
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.bodySmall
                   }
                   TextInput {
@@ -5610,9 +6645,9 @@ KeyboardPanel {
                     anchors.leftMargin: Commons.Style.space(10)
                     anchors.rightMargin: Commons.Style.space(10)
                     verticalAlignment: TextInput.AlignVCenter
-                    color: Commons.Color.popups.text
-                    selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
-                    font.family: Commons.Style.font.family
+                    color: popup.tText
+                    selectionColor: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.35)
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.bodySmall
                     selectByMouse: true
                     maximumLength: 200
@@ -5628,14 +6663,14 @@ KeyboardPanel {
                   Rectangle {
                     width: (parent.width - Commons.Style.space(8)) / 2
                     height: Commons.Style.space(32)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: navUserInput.activeFocus
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.09)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
                     border.color: navUserInput.activeFocus
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
                     Text {
                       anchors.verticalCenter: parent.verticalCenter
@@ -5644,8 +6679,8 @@ KeyboardPanel {
                       visible: navUserInput.text === ""
                       textFormat: Text.PlainText
                       text: popup.tr("setup.navUserPlaceholder", "Username")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.42)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                     }
                     TextInput {
@@ -5654,9 +6689,9 @@ KeyboardPanel {
                       anchors.leftMargin: Commons.Style.space(10)
                       anchors.rightMargin: Commons.Style.space(10)
                       verticalAlignment: TextInput.AlignVCenter
-                      color: Commons.Color.popups.text
-                      selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      selectionColor: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.35)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                       selectByMouse: true
                       maximumLength: 80
@@ -5668,14 +6703,14 @@ KeyboardPanel {
                   Rectangle {
                     width: (parent.width - Commons.Style.space(8)) / 2
                     height: Commons.Style.space(32)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: navPassInput.activeFocus
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.09)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
                     border.color: navPassInput.activeFocus
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
                     Text {
                       anchors.verticalCenter: parent.verticalCenter
@@ -5684,8 +6719,8 @@ KeyboardPanel {
                       visible: navPassInput.text === ""
                       textFormat: Text.PlainText
                       text: popup.tr("setup.navPassPlaceholder", "Password")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.42)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.42)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                     }
                     TextInput {
@@ -5695,9 +6730,9 @@ KeyboardPanel {
                       anchors.rightMargin: Commons.Style.space(10)
                       verticalAlignment: TextInput.AlignVCenter
                       echoMode: TextInput.Password
-                      color: Commons.Color.popups.text
-                      selectionColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      selectionColor: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.35)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                       selectByMouse: true
                       maximumLength: 160
@@ -5713,9 +6748,9 @@ KeyboardPanel {
                   Rectangle {
                     width: navConnLbl.implicitWidth + Commons.Style.space(24)
                     height: Commons.Style.space(32)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     opacity: popup.connectingService ? 0.6 : 1.0
-                    color: navConnArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+                    color: navConnArea.containsMouse ? Qt.lighter(popup.tAccent, 1.1) : popup.tAccent
 
                     Text {
                       id: navConnLbl
@@ -5724,8 +6759,8 @@ KeyboardPanel {
                       text: popup.connectingService
                         ? popup.tr("setup.connecting", "Connecting…")
                         : popup.tr("setup.testConnect", "Test & Connect")
-                      color: Commons.Color.background
-                      font.family: Commons.Style.font.family
+                      color: popup.tOnAccent
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                       font.bold: true
                     }
@@ -5742,20 +6777,20 @@ KeyboardPanel {
                   Rectangle {
                     width: navAgentLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(32)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: navAgentArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.26)
-                      : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.15)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.26)
+                      : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.15)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                    border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
 
                     Text {
                       id: navAgentLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
-                      color: Commons.Color.accent
-                      font.family: Commons.Style.font.family
+                      color: popup.tAccent
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                       font.bold: true
                     }
@@ -5771,20 +6806,20 @@ KeyboardPanel {
                   Rectangle {
                     width: navCliLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(32)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: navCliArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                    border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: navCliLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F018D}  " + popup.tr("setup.cliWizard", "CLI Setup Wizard")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -5824,14 +6859,14 @@ KeyboardPanel {
                       height: Commons.Style.space(26)
                       radius: height / 2
                       color: selected
-                        ? Commons.Color.accent
+                        ? popup.tAccent
                         : (agSvcArea.containsMouse
-                            ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
-                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05))
+                            ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12)
+                            : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05))
                       border.width: 1
                       border.color: selected
-                        ? Commons.Color.accent
-                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.15)
+                        ? popup.tAccent
+                        : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.15)
 
                       Row {
                         id: agSvcRow
@@ -5842,16 +6877,16 @@ KeyboardPanel {
                           anchors.verticalCenter: parent.verticalCenter
                           textFormat: Text.PlainText
                           text: modelData.icon
-                          color: selected ? Commons.Color.background : (modelData.color !== "" ? modelData.color : Commons.Color.accent)
-                          font.family: Commons.Style.font.family
+                          color: selected ? popup.tOnAccent : (modelData.color !== "" ? modelData.color : popup.tAccent)
+                          font.family: popup.tFont
                           font.pixelSize: Commons.Style.font.caption + 1
                         }
                         Text {
                           anchors.verticalCenter: parent.verticalCenter
                           textFormat: Text.PlainText
                           text: modelData.label
-                          color: selected ? Commons.Color.background : Commons.Color.popups.text
-                          font.family: Commons.Style.font.family
+                          color: selected ? popup.tOnAccent : popup.tText
+                          font.family: popup.tFont
                           font.pixelSize: Commons.Style.font.caption
                           font.bold: selected
                         }
@@ -5878,8 +6913,8 @@ KeyboardPanel {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: popup.tr("setup.agentLabel", "Agent:")
-                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.58)
-                    font.family: Commons.Style.font.family
+                    color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.58)
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.caption
                   }
 
@@ -5894,24 +6929,24 @@ KeyboardPanel {
                         readonly property bool chosen: popup.selectedAgentId === String(modelData.id)
                         width: agPickLbl.implicitWidth + Commons.Style.space(14)
                         height: Commons.Style.space(22)
-                        radius: Commons.Style.cornerRadius
+                        radius: popup.tRadius
                         color: chosen
-                          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.24)
+                          ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.24)
                           : (agPickArea.containsMouse
-                              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
-                              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05))
+                              ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12)
+                              : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05))
                         border.width: 1
                         border.color: chosen
-                          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-                          : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                          ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+                          : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                         Text {
                           id: agPickLbl
                           anchors.centerIn: parent
                           textFormat: Text.PlainText
                           text: String(modelData.label || modelData.id)
-                          color: chosen ? Commons.Color.accent : Commons.Color.popups.text
-                          font.family: Commons.Style.font.family
+                          color: chosen ? popup.tAccent : popup.tText
+                          font.family: popup.tFont
                           font.pixelSize: Commons.Style.font.caption - 1
                           font.bold: chosen
                         }
@@ -5931,10 +6966,10 @@ KeyboardPanel {
                 Rectangle {
                   width: parent.width
                   height: Commons.Style.space(126)
-                  radius: Commons.Style.cornerRadius
-                  color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.55)
+                  radius: popup.tRadius
+                  color: Qt.rgba(popup.tBg.r, popup.tBg.g, popup.tBg.b, 0.55)
                   border.width: 1
-                  border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
                   clip: true
 
                   Flickable {
@@ -5951,8 +6986,8 @@ KeyboardPanel {
                       wrapMode: Text.WordWrap
                       textFormat: Text.PlainText
                       text: popup.currentAgentPromptText
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.78)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption - 1
                     }
                   }
@@ -5966,16 +7001,16 @@ KeyboardPanel {
                   Rectangle {
                     width: agRunLbl.implicitWidth + Commons.Style.space(22)
                     height: Commons.Style.space(34)
-                    radius: Commons.Style.cornerRadius
-                    color: agRunArea.containsMouse ? Qt.lighter(Commons.Color.accent, 1.1) : Commons.Color.accent
+                    radius: popup.tRadius
+                    color: agRunArea.containsMouse ? Qt.lighter(popup.tAccent, 1.1) : popup.tAccent
 
                     Text {
                       id: agRunLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
-                      color: Commons.Color.background
-                      font.family: Commons.Style.font.family
+                      color: popup.tOnAccent
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                       font.bold: true
                     }
@@ -5991,22 +7026,22 @@ KeyboardPanel {
                   Rectangle {
                     width: agCopyLbl.implicitWidth + Commons.Style.space(18)
                     height: Commons.Style.space(34)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: agCopyArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.20)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.07)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.20)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.07)
                     border.width: 1
                     border.color: agCopyArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.16)
 
                     Text {
                       id: agCopyLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F018F}  " + popup.tr("setup.copyPrompt", "Copy Prompt")
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                     }
                     MouseArea {
@@ -6021,20 +7056,20 @@ KeyboardPanel {
                   Rectangle {
                     width: agRefLbl.implicitWidth + Commons.Style.space(16)
                     height: Commons.Style.space(34)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: agRefArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                    border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: agRefLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F0450}  " + popup.tr("setup.refreshStatus", "Refresh status")
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.85)
-                      font.family: Commons.Style.font.family
+                      color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.85)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -6054,24 +7089,86 @@ KeyboardPanel {
                 width: parent.width
                 spacing: Commons.Style.space(8)
 
-                // Quickbar toggles
+                // Theme switcher (always visible at the top of Settings)
+                Column {
+                  width: parent.width
+                  spacing: Commons.Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: popup.tr("settings.theme", "Theme")
+                    color: popup.tTextMuted
+                    font.family: popup.tFont
+                    font.pixelSize: Commons.Style.font.caption
+                  }
+
+                  Flow {
+                    width: parent.width
+                    spacing: Commons.Style.space(6)
+
+                    Repeater {
+                      model: [
+                        { id: "default", label: popup.tr("theme.default", "Default") },
+                        { id: "tui", label: popup.tr("theme.tui", "TUI") }
+                      ]
+
+                      delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool chosen: popup.resolvedThemeId === modelData.id
+                        width: themeOptLbl.implicitWidth + Commons.Style.space(18)
+                        height: Commons.Style.space(26)
+                        radius: popup.tRadius
+                        color: chosen
+                          ? popup.tAccent
+                          : (themeOptArea.containsMouse
+                              ? (popup.tCustom ? Qt.lighter(popup.tBg, 1.28) : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12))
+                              : (popup.tCustom ? popup.tBg : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)))
+                        border.width: popup.tBorderWidth
+                        border.color: chosen ? popup.tAccent : popup.tBorder
+
+                        Text {
+                          id: themeOptLbl
+                          anchors.centerIn: parent
+                          textFormat: Text.PlainText
+                          text: modelData.label
+                          color: chosen ? popup.tOnAccent : popup.tText
+                          font.family: popup.tFont
+                          font.pixelSize: Commons.Style.font.caption
+                          font.bold: chosen
+                        }
+
+                        MouseArea {
+                          id: themeOptArea
+                          anchors.fill: parent
+                          hoverEnabled: true
+                          cursorShape: Qt.PointingHandCursor
+                          onClicked: popup.updateUiPref("theme", modelData.id)
+                        }
+                      }
+                    }
+                  }
+                }
+
+                // Quickbar & popup toggles
                 Repeater {
                   model: [
                     { key: "showBarArt", label: popup.tr("settings.showBarArt", "Album art in quickbar"), checked: popup.showBarArtPref },
                     { key: "showBarVisualizer", label: popup.tr("settings.showBarVisualizer", "Audio visualizer in quickbar"), checked: popup.showBarVisualizerPref },
-                    { key: "scrollBarTitle", label: popup.tr("settings.scrollBarTitle", "Scroll long track titles"), checked: popup.scrollBarTitlePref }
+                    { key: "showPopupVisualizer", label: popup.tr("settings.showPopupVisualizer", "Visualizer effect in popup"), checked: popup.showPopupVisualizerPref },
+                    { key: "scrollBarTitle", label: popup.tr("settings.scrollBarTitle", "Scroll long track titles"), checked: popup.scrollBarTitlePref },
+                    { key: "hotkeyEnabled", label: popup.tr("settings.hotkeyToggle", "Global keyboard shortcut"), checked: popup.hotkeyEnabledPref }
                   ]
 
                   delegate: Rectangle {
                     required property var modelData
                     width: parent.width
                     height: Commons.Style.space(34)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: togRowArea.containsMouse
-                      ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.035)
-                    border.width: 1
-                    border.color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+                      ? (popup.tCustom ? Qt.lighter(popup.tBg, 1.25) : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08))
+                      : (popup.tCustom ? popup.tBg : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.035))
+                    border.width: popup.tBorderWidth
+                    border.color: popup.tBorder
 
                     MouseArea {
                       id: togRowArea
@@ -6090,8 +7187,8 @@ KeyboardPanel {
                       elide: Text.ElideRight
                       textFormat: Text.PlainText
                       text: modelData.label
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                     }
 
@@ -6102,20 +7199,125 @@ KeyboardPanel {
                       anchors.rightMargin: Commons.Style.space(10)
                       width: Commons.Style.space(34)
                       height: Commons.Style.space(18)
-                      radius: height / 2
+                      radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (height / 2)
                       color: modelData.checked
-                        ? Commons.Color.accent
-                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.22)
+                        ? popup.tAccent
+                        : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.22)
                       Behavior on color { ColorAnimation { duration: Commons.Style.duration(120) } }
 
                       Rectangle {
                         width: parent.height - Commons.Style.space(4)
                         height: width
-                        radius: width / 2
+                        radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
                         anchors.verticalCenter: parent.verticalCenter
                         x: modelData.checked ? (parent.width - width - Commons.Style.space(2)) : Commons.Style.space(2)
-                        color: modelData.checked ? Commons.Color.background : Commons.Color.popups.text
+                        color: modelData.checked ? popup.tOnAccent : popup.tText
                         Behavior on x { NumberAnimation { duration: Commons.Style.duration(120); easing.type: Easing.OutCubic } }
+                      }
+                    }
+                  }
+                }
+
+                // Customizable global shortcut recorder row
+                Rectangle {
+                  width: parent.width
+                  height: Commons.Style.space(34)
+                  radius: popup.tRadius
+                  opacity: (popup.hotkeyEnabledPref || popup.recordingHotkey) ? 1.0 : 0.62
+                  color: popup.recordingHotkey
+                    ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.14)
+                    : (popup.tCustom ? popup.tBg : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.035))
+                  border.width: popup.tBorderWidth
+                  border.color: popup.recordingHotkey ? popup.tAccent : popup.tBorder
+
+                  Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: Commons.Style.space(10)
+                    anchors.right: hotkeyActionRow.left
+                    anchors.rightMargin: Commons.Style.space(8)
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    text: popup.tr("settings.hotkeyLabel", "Open popup shortcut")
+                    color: popup.tText
+                    font.family: popup.tFont
+                    font.pixelSize: Commons.Style.font.bodySmall
+                  }
+
+                  Row {
+                    id: hotkeyActionRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: Commons.Style.space(8)
+                    spacing: Commons.Style.space(6)
+
+                    Rectangle {
+                      id: hotkeyBindBtn
+                      width: hotkeyBindLbl.implicitWidth + Commons.Style.space(14)
+                      height: Commons.Style.space(22)
+                      radius: popup.tCustom ? 0 : Math.max(3, popup.tRadius - 3)
+                      color: popup.recordingHotkey
+                        ? popup.tAccent
+                        : (hotkeyBindArea.containsMouse
+                            ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.24)
+                            : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.14))
+                      border.width: 1
+                      border.color: popup.recordingHotkey
+                        ? popup.tAccent
+                        : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.45)
+
+                      Text {
+                        id: hotkeyBindLbl
+                        anchors.centerIn: parent
+                        textFormat: Text.PlainText
+                        text: popup.recordingHotkey
+                          ? popup.tr("settings.hotkeyRecord", "Press shortcut… (Esc cancels)")
+                          : popup.hotkeyComboPref
+                        color: popup.recordingHotkey ? popup.tOnAccent : popup.tAccent
+                        font.family: popup.tFont
+                        font.pixelSize: Commons.Style.font.caption - 1
+                        font.bold: true
+                      }
+
+                      MouseArea {
+                        id: hotkeyBindArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                          popup.recordingHotkey = !popup.recordingHotkey
+                          if (popup.recordingHotkey) card.forceActiveFocus()
+                        }
+                      }
+                    }
+
+                    Rectangle {
+                      visible: !popup.recordingHotkey && popup.hotkeyComboPref !== "SUPER + SHIFT + M"
+                      width: visible ? (hotkeyResetLbl.implicitWidth + Commons.Style.space(10)) : 0
+                      height: Commons.Style.space(22)
+                      radius: popup.tCustom ? 0 : Math.max(3, popup.tRadius - 3)
+                      color: hotkeyResetArea.containsMouse
+                        ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+                        : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06)
+                      border.width: 1
+                      border.color: popup.tBorder
+
+                      Text {
+                        id: hotkeyResetLbl
+                        anchors.centerIn: parent
+                        textFormat: Text.PlainText
+                        text: popup.tr("settings.hotkeyReset", "Reset")
+                        color: popup.tTextMuted
+                        font.family: popup.tFont
+                        font.pixelSize: Commons.Style.font.caption - 1
+                      }
+
+                      MouseArea {
+                        id: hotkeyResetArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: popup.updateUiPref("hotkey", "SUPER + SHIFT + M")
                       }
                     }
                   }
@@ -6166,8 +7368,8 @@ KeyboardPanel {
                     Text {
                       textFormat: Text.PlainText
                       text: segGroup.modelData.label
-                      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.62)
-                      font.family: Commons.Style.font.family
+                      color: popup.tTextMuted
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
 
@@ -6182,24 +7384,22 @@ KeyboardPanel {
                           readonly property bool chosen: segGroup.modelData.current === modelData.id
                           width: optLbl.implicitWidth + Commons.Style.space(18)
                           height: Commons.Style.space(26)
-                          radius: Commons.Style.cornerRadius
+                          radius: popup.tRadius
                           color: chosen
-                            ? Commons.Color.accent
+                            ? popup.tAccent
                             : (optArea.containsMouse
-                                ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
-                                : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05))
-                          border.width: 1
-                          border.color: chosen
-                            ? Commons.Color.accent
-                            : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                                ? (popup.tCustom ? Qt.lighter(popup.tBg, 1.28) : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.12))
+                                : (popup.tCustom ? popup.tBg : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)))
+                          border.width: popup.tBorderWidth
+                          border.color: chosen ? popup.tAccent : popup.tBorder
 
                           Text {
                             id: optLbl
                             anchors.centerIn: parent
                             textFormat: Text.PlainText
                             text: modelData.label
-                            color: chosen ? Commons.Color.background : Commons.Color.popups.text
-                            font.family: Commons.Style.font.family
+                            color: chosen ? popup.tOnAccent : popup.tText
+                            font.family: popup.tFont
                             font.pixelSize: Commons.Style.font.caption
                             font.bold: chosen
                           }
@@ -6217,31 +7417,61 @@ KeyboardPanel {
                   }
                 }
 
-                // Footer actions: Accounts, Agent Setup & Clear Cache
+                // Footer actions: Keyboard Controls, Accounts, Agent Setup & Clear Cache
                 Flow {
                   width: parent.width
                   spacing: Commons.Style.space(8)
                   topPadding: Commons.Style.space(4)
 
                   Rectangle {
+                    width: setKeysLbl.implicitWidth + Commons.Style.space(16)
+                    height: Commons.Style.space(28)
+                    radius: popup.tRadius
+                    color: setKeysArea.containsMouse
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06)
+                    border.width: 1
+                    border.color: setKeysArea.containsMouse
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
+
+                    Text {
+                      id: setKeysLbl
+                      anchors.centerIn: parent
+                      textFormat: Text.PlainText
+                      text: "\u{F030C}  " + popup.tr("settings.shortcuts", "Keyboard Controls")
+                      color: popup.tText
+                      font.family: popup.tFont
+                      font.pixelSize: Commons.Style.font.caption
+                    }
+                    MouseArea {
+                      id: setKeysArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: popup.openServiceSetup("shortcuts")
+                    }
+                  }
+
+                  Rectangle {
                     width: setAcctsLbl.implicitWidth + Commons.Style.space(16)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: setAcctsArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.06)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.06)
                     border.width: 1
                     border.color: setAcctsArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: setAcctsLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F0004}  " + popup.tr("setup.accountsTitle", "Accounts & Services")
-                      color: Commons.Color.popups.text
-                      font.family: Commons.Style.font.family
+                      color: popup.tText
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -6256,20 +7486,20 @@ KeyboardPanel {
                   Rectangle {
                     width: setAgentLbl.implicitWidth + Commons.Style.space(16)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: setAgentArea.containsMouse
-                      ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.26)
-                      : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.14)
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.26)
+                      : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.14)
                     border.width: 1
-                    border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                    border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
 
                     Text {
                       id: setAgentLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F06A9}  " + popup.tr("setup.agentAssistedBtn", "Agent-Assisted Setup")
-                      color: Commons.Color.accent
-                      font.family: Commons.Style.font.family
+                      color: popup.tAccent
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                       font.bold: true
                     }
@@ -6285,22 +7515,22 @@ KeyboardPanel {
                   Rectangle {
                     width: clearCacheLbl.implicitWidth + Commons.Style.space(16)
                     height: Commons.Style.space(28)
-                    radius: Commons.Style.cornerRadius
+                    radius: popup.tRadius
                     color: clearCacheArea.containsMouse
                       ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.22)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.05)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.05)
                     border.width: 1
                     border.color: clearCacheArea.containsMouse
                       ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.55)
-                      : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
 
                     Text {
                       id: clearCacheLbl
                       anchors.centerIn: parent
                       textFormat: Text.PlainText
                       text: "\u{F0A79}  " + popup.tr("settings.clearCache", "Clear cache")
-                      color: clearCacheArea.containsMouse ? Commons.Color.urgent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
-                      font.family: Commons.Style.font.family
+                      color: clearCacheArea.containsMouse ? Commons.Color.urgent : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.80)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.caption
                     }
                     MouseArea {
@@ -6309,6 +7539,86 @@ KeyboardPanel {
                       hoverEnabled: true
                       cursorShape: Qt.PointingHandCursor
                       onClicked: popup.clearPluginCache()
+                    }
+                  }
+                }
+              }
+
+              // --- VIEW 7: Keyboard Controls Reference ---
+              Column {
+                visible: popup.activeSetupService === "shortcuts"
+                width: parent.width
+                spacing: Commons.Style.space(4)
+
+                Repeater {
+                  model: [
+                    { keys: "↑ / ↓  ·  k / j", desc: "Move up / down (↑ past top focuses Play all)" },
+                    { keys: "g / G  ·  Home / End", desc: "Jump to top / bottom of list" },
+                    { keys: "Enter", desc: "Play track, Play all, or open playlist / album" },
+                    { keys: "Shift+Enter", desc: "Quick Play all on highlighted playlist / album" },
+                    { keys: "Space", desc: "Play / Pause" },
+                    { keys: "← / →", desc: "Seek backward / forward (±5s or ±15s)" },
+                    { keys: "n / p", desc: "Next / Previous track" },
+                    { keys: "Tab / l  ·  Shift+Tab / h", desc: "Next / Previous source tab" },
+                    { keys: "1 – 9", desc: "Jump directly to source tab" },
+                    { keys: "s  ·  r", desc: "Toggle Shuffle · Cycle Repeat" },
+                    { keys: "v", desc: "Cycle visualizer preset" },
+                    { keys: "/", desc: "Focus search (↓ jumps to results)" },
+                    { keys: "f", desc: "Cycle podcast filter (All / Spotify / YT / RSS)" },
+                    { keys: ",", desc: "Toggle Settings" },
+                    { keys: "Backspace", desc: "Go back from playlist / album or panel" },
+                    { keys: "Esc", desc: "Step back / clear search / close popup" }
+                  ]
+
+                  delegate: Rectangle {
+                    required property var modelData
+                    width: parent.width
+                    height: Commons.Style.space(28)
+                    radius: popup.tRadius
+                    color: popup.tCustom
+                      ? "transparent"
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.035)
+                    border.width: popup.tCustom ? 0 : 1
+                    border.color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08)
+
+                    Row {
+                      anchors.fill: parent
+                      anchors.leftMargin: Commons.Style.space(8)
+                      anchors.rightMargin: Commons.Style.space(8)
+                      spacing: Commons.Style.space(10)
+
+                      Rectangle {
+                        id: keyCapBox
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: keyCapText.implicitWidth + Commons.Style.space(12)
+                        height: Commons.Style.space(20)
+                        radius: popup.tCustom ? 0 : Math.max(3, popup.tRadius - 3)
+                        color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.14)
+                        border.width: 1
+                        border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.40)
+
+                        Text {
+                          id: keyCapText
+                          anchors.centerIn: parent
+                          textFormat: Text.PlainText
+                          text: modelData.keys
+                          color: popup.tAccent
+                          font.family: popup.tFont
+                          font.pixelSize: Commons.Style.font.caption - 1
+                          font.bold: true
+                        }
+                      }
+
+                      Text {
+                        width: Math.max(Commons.Style.space(60), parent.width - keyCapBox.width - parent.spacing)
+                        anchors.verticalCenter: parent.verticalCenter
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                        text: modelData.desc
+                        color: popup.tText
+                        font.family: popup.tFont
+                        font.pixelSize: Commons.Style.font.caption
+                      }
                     }
                   }
                 }
@@ -6322,11 +7632,19 @@ KeyboardPanel {
           visible: !popup.showingSetupCard
           anchors.fill: parent
           clip: true
-          spacing: Commons.Style.space(4)
+          spacing: popup.isTuiTheme ? 0 : Commons.Style.space(4)
           boundsBehavior: Flickable.StopAtBounds
           interactive: !listContainer.dragActive
           cacheBuffer: listContainer.dragActive ? Math.max(contentHeight, 4000) : 320
           model: popup.currentListModel
+
+          NumberAnimation {
+            id: kbScrollAnim
+            target: listView
+            property: "contentY"
+            duration: Commons.Style.duration(110)
+            easing.type: Easing.OutCubic
+          }
 
           delegate: Rectangle {
             id: rowDelegate
@@ -6354,25 +7672,33 @@ KeyboardPanel {
             readonly property bool hasPodcastSave: popup.activeTab === "podcast" && popup.searchActive && !popup.inDrillDown
             readonly property bool podcastSaved: hasPodcastSave && popup.isPodcastSaved(String(modelData.id || ""))
             readonly property bool isCurrentTrack: popup.activeTab === "queue" && Number(modelData.index) === popup.currentIndex
+            readonly property bool isKbFocused: popup.isTuiTheme && !popup.kbPlayAllFocused && popup.kbIndex === index && !popup.showingSetupCard
             readonly property string rowArtUrl: String(modelData.artUrl || "")
-            readonly property bool showRowArt: (rowArtUrl !== "" || rowKind === "playlist" || rowKind === "artist") && !(isTrackRow && popup.drillMode === "album")
+            readonly property bool showRowArt: !popup.isTuiTheme && (rowArtUrl !== "" || rowKind === "playlist" || rowKind === "artist") && !(isTrackRow && popup.drillMode === "album")
 
             ListView.delayRemove: isBeingDragged
             width: listView.width
-            height: Commons.Style.space(46)
-            radius: Commons.Style.cornerRadius
+            height: popup.isTuiTheme ? Commons.Style.space(30) : Commons.Style.space(46)
+            radius: popup.tRadius
             opacity: isBeingDragged ? 0.18 : ((isHiddenTrack || isHiddenPlaylist) ? 0.55 : 1.0)
             color: isCurrentTrack
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
-              : ((rowArea.containsMouse || dragHandleArea.containsMouse) && !listContainer.dragActive
-                  ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09)
-                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.04))
-            border.width: 1
-            border.color: isCurrentTrack
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-              : ((rowArea.containsMouse || dragHandleArea.containsMouse) && !listContainer.dragActive
-                  ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
-                  : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.09))
+              ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, popup.isTuiTheme ? (isKbFocused ? 0.22 : 0.14) : 0.16)
+              : (isKbFocused
+                  ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.10)
+                  : ((rowArea.containsMouse || dragHandleArea.containsMouse) && !listContainer.dragActive
+                      ? (popup.isTuiTheme ? Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.07) : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.09))
+                      : popup.tRowSurface))
+            border.width: popup.isTuiTheme ? 1 : popup.tBorderWidth
+            border.color: popup.isTuiTheme
+              ? (isKbFocused ? popup.tBorder : "transparent")
+              : (isCurrentTrack
+                  ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+                  : ((rowArea.containsMouse || dragHandleArea.containsMouse) && !listContainer.dragActive
+                      ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.45)
+                      : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.09)))
+
+            Behavior on color { ColorAnimation { duration: Commons.Style.duration(85) } }
+            Behavior on border.color { ColorAnimation { duration: Commons.Style.duration(85) } }
 
             transform: Translate {
               y: rowDelegate.dragShiftY
@@ -6413,6 +7739,9 @@ KeyboardPanel {
               }
 
               onClicked: function(mouse) {
+                popup.kbIndex = rowDelegate.index
+                popup.kbPlayAllFocused = false
+                card.forceActiveFocus()
                 if (mouse.button === Qt.RightButton) {
                   popup.openRowContextMenu(rowDelegate, mouse.x, mouse.y, rowKind, modelData)
                   return
@@ -6440,9 +7769,9 @@ KeyboardPanel {
                   textFormat: Text.PlainText
                   text: "\u{F01DD}"
                   color: (dragHandleArea.containsMouse || rowDelegate.isBeingDragged)
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.36)
-                  font.family: Commons.Style.font.family
+                    ? popup.tAccent
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.36)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.body
                 }
 
@@ -6553,7 +7882,7 @@ KeyboardPanel {
               // Album artwork preview (most-played song art on playlists) or glyph / track number
               Item {
                 id: leftSlot
-                width: showRowArt ? Commons.Style.space(34) : Commons.Style.space(24)
+                width: showRowArt ? Commons.Style.space(34) : (popup.isTuiTheme ? Commons.Style.space(40) : Commons.Style.space(24))
                 height: showRowArt ? Commons.Style.space(34) : Commons.Style.space(24)
                 anchors.verticalCenter: parent.verticalCenter
 
@@ -6563,16 +7892,16 @@ KeyboardPanel {
                   artUrl: popup.resolveArtUrl(rowArtUrl)
                   activeLoad: popup.visible && showRowArt
                   cornerRadius: rowKind === "artist" ? width / 2 : Commons.Style.space(6)
-                  fallbackBackground: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                  fallbackBackground: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08)
                   fallbackIcon: isTrackRow ? "\u{F0387}" : (rowKind === "artist" ? "\u{F0004}" : (rowKind === "album" ? "\u{F0025}" : "\u{F0CB8}"))
                   fallbackIconColor: isCurrentTrack || !isTrackRow
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.55)
+                    ? popup.tAccent
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.55)
                   fallbackIconSize: Commons.Style.font.bodySmall
                   borderWidth: 1
                   borderColor: isCurrentTrack
-                    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.65)
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                    ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
                 }
 
                 // Active-track accent overlay on top of the thumbnail
@@ -6586,8 +7915,8 @@ KeyboardPanel {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: "\u{F057E}"
-                    color: Commons.Color.accent
-                    font.family: Commons.Style.font.family
+                    color: popup.tAccent
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.body
                     font.bold: true
                   }
@@ -6596,21 +7925,30 @@ KeyboardPanel {
                 Text {
                   anchors.fill: parent
                   visible: !showRowArt
-                  horizontalAlignment: Text.AlignHCenter
+                  horizontalAlignment: popup.isTuiTheme ? Text.AlignLeft : Text.AlignHCenter
                   verticalAlignment: Text.AlignVCenter
                   textFormat: Text.PlainText
                   text: {
+                    if (popup.isTuiTheme) {
+                      var marker = isCurrentTrack ? "▸ " : (isKbFocused ? "> " : "  ")
+                      if (isTrackRow) {
+                        var num = (popup.activeTab === "queue" ? index : Number(modelData.index)) + 1
+                        var numStr = (num < 10 ? ("0" + num) : String(num)) + "."
+                        return marker + numStr
+                      }
+                      return isCurrentTrack ? "▸" : (isKbFocused ? ">" : "·")
+                    }
                     if (isCurrentTrack) return "\u{F057E}"
                     if (isTrackRow) return Commons.I18n.formatNumber((popup.activeTab === "queue" ? index : Number(modelData.index)) + 1)
                     if (rowKind === "artist") return "\u{F0004}"
                     if (rowKind === "album") return "\u{F0025}"
                     return "\u{F0CB8}"
                   }
-                  color: isCurrentTrack || !isTrackRow
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.50)
-                  font.family: Commons.Style.font.family
-                  font.pixelSize: isTrackRow && !isCurrentTrack ? Commons.Style.font.bodySmall : Commons.Style.font.body
+                  color: (isCurrentTrack || isKbFocused || !isTrackRow)
+                    ? popup.tAccent
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.55)
+                  font.family: popup.tFont
+                  font.pixelSize: popup.isTuiTheme ? Commons.Style.font.bodySmall : (isTrackRow && !isCurrentTrack ? Commons.Style.font.bodySmall : Commons.Style.font.body)
                   font.bold: isCurrentTrack
                 }
               }
@@ -6668,8 +8006,8 @@ KeyboardPanel {
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     text: String(modelData.name || "")
-                    color: Commons.Color.popups.text
-                    font.family: Commons.Style.font.family
+                    color: popup.tText
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.body
                     font.bold: true
                   }
@@ -6680,8 +8018,8 @@ KeyboardPanel {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: "· " + labelCol.rowSubtitle
-                    color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.56)
-                    font.family: Commons.Style.font.family
+                    color: popup.tTextMuted
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.bodySmall
                   }
                 }
@@ -6692,20 +8030,20 @@ KeyboardPanel {
                   textFormat: Text.PlainText
                   elide: Text.ElideRight
                   text: isTrackRow ? String(modelData.title || "") : String(modelData.name || "")
-                  color: isCurrentTrack ? Commons.Color.accent : Commons.Color.popups.text
-                  font.family: Commons.Style.font.family
-                  font.pixelSize: Commons.Style.font.body
+                  color: isCurrentTrack ? popup.tAccent : popup.tText
+                  font.family: popup.tFont
+                  font.pixelSize: popup.isTuiTheme ? Commons.Style.font.bodySmall : Commons.Style.font.body
                   font.bold: isCurrentTrack || !isTrackRow
                 }
 
                 Text {
                   width: parent.width
-                  visible: !labelCol.inlineMetaMode && labelCol.rowSubtitle !== ""
+                  visible: !labelCol.inlineMetaMode && labelCol.rowSubtitle !== "" && !(popup.isTuiTheme && isTrackRow)
                   textFormat: Text.PlainText
                   elide: Text.ElideRight
                   text: labelCol.rowSubtitle
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.56)
-                  font.family: Commons.Style.font.family
+                  color: popup.tTextMuted
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.caption
                 }
               }
@@ -6737,8 +8075,10 @@ KeyboardPanel {
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: isTrackRow ? String(modelData.duration || "") : ""
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.52)
-                  font.family: Commons.Style.font.family
+                  color: (isCurrentTrack && popup.isTuiTheme)
+                    ? popup.tAccent
+                    : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.56)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.caption
                 }
 
@@ -6750,15 +8090,15 @@ KeyboardPanel {
                   anchors.verticalCenter: parent.verticalCenter
                   width: Commons.Style.space(26); height: Commons.Style.space(26); radius: width / 2
                   color: unhideRowArea.containsMouse
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22)
+                    ? popup.tAccent
+                    : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22)
 
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: "\u{F0208}"
-                    color: unhideRowArea.containsMouse ? Commons.Color.background : Commons.Color.accent
-                    font.family: Commons.Style.font.family
+                    color: unhideRowArea.containsMouse ? popup.tOnAccent : popup.tAccent
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.bodySmall
                   }
 
@@ -6796,19 +8136,19 @@ KeyboardPanel {
                   color: podcastSaved
                     ? (podSaveArea.containsMouse
                         ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.24)
-                        : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.22))
+                        : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.22))
                     : (podSaveArea.containsMouse
-                        ? Commons.Color.accent
-                        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10))
+                        ? popup.tAccent
+                        : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.10))
 
                   Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: podcastSaved ? "\u{F012C}" : "\u{F0415}"
                     color: podcastSaved
-                      ? (podSaveArea.containsMouse ? Commons.Color.urgent : Commons.Color.accent)
-                      : (podSaveArea.containsMouse ? Commons.Color.background : Commons.Color.popups.text)
-                    font.family: Commons.Style.font.family
+                      ? (podSaveArea.containsMouse ? Commons.Color.urgent : popup.tAccent)
+                      : (podSaveArea.containsMouse ? popup.tOnAccent : popup.tText)
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.bodySmall
                   }
 
@@ -6839,8 +8179,8 @@ KeyboardPanel {
                   anchors.centerIn: parent
                   textFormat: Text.PlainText
                   text: Commons.I18n.rightToLeft ? "\u{F0141}" : "\u{F0142}"
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.52)
-                  font.family: Commons.Style.font.family
+                  color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.52)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.subtitle
                 }
 
@@ -6849,22 +8189,23 @@ KeyboardPanel {
                   visible: hasQuickPlay
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
-                  width: Commons.Style.space(24); height: Commons.Style.space(24); radius: width / 2
+                  width: Commons.Style.space(24); height: Commons.Style.space(24)
+                  radius: (popup.tCustom && popup.tRadius <= 2) ? popup.tRadius : (width / 2)
                   color: quickPlayArea.containsMouse
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
-                  border.width: 1
+                    ? popup.tAccent
+                    : (popup.tCustom ? popup.tBg : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08))
+                  border.width: popup.tBorderWidth
                   border.color: quickPlayArea.containsMouse
-                    ? Commons.Color.accent
-                    : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+                    ? popup.tAccent
+                    : popup.tBorder
 
                   Text {
                     anchors.centerIn: parent
                     anchors.horizontalCenterOffset: 1
                     textFormat: Text.PlainText
                     text: "\u{F040A}"
-                    color: quickPlayArea.containsMouse ? Commons.Color.background : Commons.Color.accent
-                    font.family: Commons.Style.font.family
+                    color: quickPlayArea.containsMouse ? popup.tOnAccent : popup.tAccent
+                    font.family: popup.tFont
                     font.pixelSize: Commons.Style.font.body + 3
                   }
 
@@ -6926,7 +8267,7 @@ KeyboardPanel {
             anchors.rightMargin: -Commons.Style.space(4)
             anchors.topMargin: Commons.Style.space(2)
             anchors.bottomMargin: -Commons.Style.space(8)
-            radius: Commons.Style.cornerRadius + Commons.Style.space(4)
+            radius: popup.tRadius + Commons.Style.space(4)
             color: Qt.rgba(0, 0, 0, listContainer.dragLifted ? 0.36 : 0.0)
             Behavior on color { ColorAnimation { duration: Commons.Style.duration(150) } }
           }
@@ -6934,11 +8275,11 @@ KeyboardPanel {
           Rectangle {
             anchors.fill: parent
             anchors.margins: -Commons.Style.space(2)
-            radius: Commons.Style.cornerRadius + Commons.Style.space(2)
+            radius: popup.tRadius + Commons.Style.space(2)
             color: Qt.rgba(
-              Commons.Color.accent.r,
-              Commons.Color.accent.g,
-              Commons.Color.accent.b,
+              popup.tAccent.r,
+              popup.tAccent.g,
+              popup.tAccent.b,
               listContainer.dragLifted ? 0.20 : 0.0
             )
             Behavior on color { ColorAnimation { duration: Commons.Style.duration(150) } }
@@ -6946,17 +8287,17 @@ KeyboardPanel {
 
           Rectangle {
             anchors.fill: parent
-            radius: Commons.Style.cornerRadius
+            radius: popup.tRadius
             color: Qt.rgba(
-              Commons.Color.popups.background.r,
-              Commons.Color.popups.background.g,
-              Commons.Color.popups.background.b,
+              popup.tBg.r,
+              popup.tBg.g,
+              popup.tBg.b,
               0.98
             )
             border.width: 1
             border.color: listContainer.dragLifted
-              ? Commons.Color.accent
-              : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45)
+              ? popup.tAccent
+              : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.45)
 
             Behavior on border.color { ColorAnimation { duration: Commons.Style.duration(150) } }
 
@@ -6975,28 +8316,29 @@ KeyboardPanel {
                   anchors.centerIn: parent
                   textFormat: Text.PlainText
                   text: "\u{F01DD}"
-                  color: Commons.Color.accent
-                  font.family: Commons.Style.font.family
+                  color: popup.tAccent
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.body
                 }
               }
 
               Item {
-                width: Commons.Style.space(34)
+                visible: !popup.isTuiTheme
+                width: visible ? Commons.Style.space(34) : 0
                 height: Commons.Style.space(34)
                 anchors.verticalCenter: parent.verticalCenter
 
                 AlbumArt {
                   anchors.fill: parent
                   artUrl: popup.resolveArtUrl(listContainer.dragArtUrl)
-                  activeLoad: listContainer.dragActive
+                  activeLoad: listContainer.dragActive && !popup.isTuiTheme
                   cornerRadius: Commons.Style.space(6)
-                  fallbackBackground: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+                  fallbackBackground: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.08)
                   fallbackIcon: "\u{F0CB8}"
-                  fallbackIconColor: Commons.Color.accent
+                  fallbackIconColor: popup.tAccent
                   fallbackIconSize: Commons.Style.font.bodySmall
                   borderWidth: 1
-                  borderColor: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+                  borderColor: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.55)
                 }
               }
 
@@ -7014,8 +8356,8 @@ KeyboardPanel {
                   textFormat: Text.PlainText
                   elide: Text.ElideRight
                   text: listContainer.dragTitle
-                  color: Commons.Color.accent
-                  font.family: Commons.Style.font.family
+                  color: popup.tAccent
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.body
                   font.bold: true
                 }
@@ -7026,8 +8368,8 @@ KeyboardPanel {
                   anchors.verticalCenter: parent.verticalCenter
                   textFormat: Text.PlainText
                   text: "· " + listContainer.dragMeta
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.65)
-                  font.family: Commons.Style.font.family
+                  color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.65)
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.bodySmall
                 }
               }
@@ -7043,12 +8385,14 @@ KeyboardPanel {
           anchors.bottomMargin: Commons.Style.space(6)
           width: Math.min(parent.width - Commons.Style.space(24), toastLabel.implicitWidth + Commons.Style.space(20))
           height: Commons.Style.space(26)
-          radius: Commons.Style.cornerRadius
+          radius: popup.tRadius
           visible: opacity > 0.01
           opacity: popup.toastText !== "" ? 1 : 0
-          color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.96)
-          border.width: 1
-          border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+          color: popup.tCustom
+            ? popup.tSurface
+            : Qt.rgba(popup.tBg.r, popup.tBg.g, popup.tBg.b, 0.96)
+          border.width: popup.tBorderWidth
+          border.color: Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.65)
 
           Behavior on opacity {
             NumberAnimation {
@@ -7065,8 +8409,8 @@ KeyboardPanel {
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: popup.toastText
-            color: Commons.Color.accent
-            font.family: Commons.Style.font.family
+            color: popup.tAccent
+            font.family: popup.tFont
             font.pixelSize: Commons.Style.font.caption
             font.bold: true
           }
@@ -7100,16 +8444,20 @@ KeyboardPanel {
           if (below + height + pad <= card.height) return Math.max(pad, below)
           return Math.max(pad, popup.contextMenuAnchorY - height)
         }
-        radius: Commons.Style.cornerRadius
+        radius: popup.tRadius
         clip: true
-        color: Qt.rgba(
-          Commons.Color.popups.background.r,
-          Commons.Color.popups.background.g,
-          Commons.Color.popups.background.b,
-          0.98
-        )
-        border.width: 1
-        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45)
+        color: popup.tCustom
+          ? popup.tBg
+          : Qt.rgba(
+              popup.tBg.r,
+              popup.tBg.g,
+              popup.tBg.b,
+              0.98
+            )
+        border.width: popup.tBorderWidth
+        border.color: popup.tCustom
+          ? popup.tBorder
+          : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.45)
 
         property real menuShown: popup.contextMenuOpen ? 1 : 0
         Behavior on menuShown {
@@ -7166,7 +8514,7 @@ KeyboardPanel {
                   anchors.leftMargin: Commons.Style.space(6)
                   anchors.rightMargin: Commons.Style.space(6)
                   height: 1
-                  color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.14)
+                  color: Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.14)
                 }
 
                 Text {
@@ -7181,12 +8529,12 @@ KeyboardPanel {
                   textFormat: Text.PlainText
                   text: String(menuEntry.modelData.label || "")
                   color: Qt.rgba(
-                    Commons.Color.popups.text.r,
-                    Commons.Color.popups.text.g,
-                    Commons.Color.popups.text.b,
+                    popup.tText.r,
+                    popup.tText.g,
+                    popup.tText.b,
                     menuEntry.kind === "header" ? 0.55 : 0.45
                   )
-                  font.family: Commons.Style.font.family
+                  font.family: popup.tFont
                   font.pixelSize: Commons.Style.font.caption
                   font.bold: menuEntry.kind === "header"
                 }
@@ -7194,13 +8542,13 @@ KeyboardPanel {
                 Rectangle {
                   visible: menuEntry.kind === "action"
                   anchors.fill: parent
-                  radius: Math.max(4, Commons.Style.cornerRadius - 2)
+                  radius: popup.tCustom ? popup.tRadius : Math.max(4, Commons.Style.cornerRadius - 2)
                   color: menuActionArea.containsMouse
                     ? (menuEntry.modelData.danger
                         ? Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.22)
-                        : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18))
+                        : Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.18))
                     : (menuEntry.modelData.active
-                        ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.12)
+                        ? Qt.rgba(popup.tAccent.r, popup.tAccent.g, popup.tAccent.b, 0.12)
                         : "transparent")
 
                   Row {
@@ -7222,8 +8570,8 @@ KeyboardPanel {
                         ? (menuActionArea.containsMouse ? Commons.Color.urgent : Qt.rgba(Commons.Color.urgent.r, Commons.Color.urgent.g, Commons.Color.urgent.b, 0.85))
                         : (menuEntry.modelData.iconColor && String(menuEntry.modelData.iconColor) !== ""
                             ? String(menuEntry.modelData.iconColor)
-                            : ((menuActionArea.containsMouse || menuEntry.modelData.active) ? Commons.Color.accent : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.78)))
-                      font.family: Commons.Style.font.family
+                            : ((menuActionArea.containsMouse || menuEntry.modelData.active) ? popup.tAccent : Qt.rgba(popup.tText.r, popup.tText.g, popup.tText.b, 0.78)))
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.body
                     }
 
@@ -7235,8 +8583,8 @@ KeyboardPanel {
                       text: String(menuEntry.modelData.label || "")
                       color: menuEntry.modelData.danger && menuActionArea.containsMouse
                         ? Commons.Color.urgent
-                        : ((menuActionArea.containsMouse || menuEntry.modelData.active) ? Commons.Color.accent : Commons.Color.popups.text)
-                      font.family: Commons.Style.font.family
+                        : ((menuActionArea.containsMouse || menuEntry.modelData.active) ? popup.tAccent : popup.tText)
+                      font.family: popup.tFont
                       font.pixelSize: Commons.Style.font.bodySmall
                       font.bold: menuActionArea.containsMouse || !!menuEntry.modelData.active
                     }
@@ -7271,10 +8619,12 @@ KeyboardPanel {
         if (above >= pad) return above
         return Math.min(card.height - height - pad, popup.tipAnchorBottomY + gap)
       }
-      radius: Math.max(4, Commons.Style.cornerRadius - 2)
-      color: Commons.Color.tooltip.background
-      border.width: 1
-      border.color: Qt.rgba(Commons.Color.tooltip.border.r, Commons.Color.tooltip.border.g, Commons.Color.tooltip.border.b, 0.35)
+      radius: popup.tCustom ? popup.tRadius : Math.max(4, Commons.Style.cornerRadius - 2)
+      color: popup.tCustom ? popup.tSurface : Commons.Color.tooltip.background
+      border.width: popup.tBorderWidth
+      border.color: popup.tCustom
+        ? popup.tBorder
+        : Qt.rgba(Commons.Color.tooltip.border.r, Commons.Color.tooltip.border.g, Commons.Color.tooltip.border.b, 0.35)
       visible: opacity > 0.01
 
       property real tipShown: popup.tipVisible && popup.tipText !== "" && !popup.contextMenuOpen && !tabStrip.dragActive && !listContainer.dragActive ? 1 : 0
@@ -7297,8 +8647,8 @@ KeyboardPanel {
         elide: Text.ElideRight
         textFormat: Text.PlainText
         text: popup.tipText
-        color: Commons.Color.tooltip.text
-        font.family: Commons.Style.font.family
+        color: popup.tCustom ? popup.tText : Commons.Color.tooltip.text
+        font.family: popup.tFont
         font.pixelSize: Commons.Style.font.caption
       }
     }

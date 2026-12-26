@@ -1,0 +1,30 @@
+{
+  "default": {
+    "id": "default",
+    "name": "Default",
+    "bg": "#18181b",
+    "surface": "#232329",
+    "border": "#34343d",
+    "text": "#f4f4f5",
+    "textMuted": "#a1a1aa",
+    "accent": "#7aa2f7",
+    "visualizerColors": ["#5673b8", "#7aa2f7", "#c0d6ff"],
+    "fontFamily": "sans-serif",
+    "radius": 8,
+    "borderWidth": 1
+  },
+  "tui": {
+    "id": "tui",
+    "name": "TUI",
+    "bg": "#0b0e0c",
+    "surface": "#121714",
+    "border": "#2b3d30",
+    "text": "#d8f3dc",
+    "textMuted": "#6c8c75",
+    "accent": "#5cff8d",
+    "visualizerColors": ["#1f7a3e", "#3dd671", "#5cff8d"],
+    "fontFamily": "JetBrainsMono Nerd Font",
+    "radius": 0,
+    "borderWidth": 1
+  }
+}

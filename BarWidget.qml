@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Mpris
 import qs.Commons as Commons
@@ -21,7 +22,9 @@ BarWidget {
   property bool visualizerMenuOpen: false
   property bool barMenuOpen: false
   property string savedPopupScale: ""
-  property var uiPrefs: ({})
+  property string savedTheme: ""
+  property string mainMonitorName: ""
+  property var uiPrefs: parseJsonObject(uiPrefsFile.text())
   property string visualizerPreset: "Rain"
   property var visualizerPresets: Visualizers.FALLBACK_PRESETS
   property var visState: ({ peaks: [] })
@@ -50,6 +53,82 @@ BarWidget {
   readonly property string eqScriptPath: urlToLocalPath(Qt.resolvedUrl("eq_stream.py"))
   readonly property string ctlScriptPath: urlToLocalPath(Qt.resolvedUrl("cliamp_ctl.py"))
   readonly property string artScriptPath: urlToLocalPath(Qt.resolvedUrl("art_cache.py"))
+  readonly property string themesJsonPath: urlToLocalPath(Qt.resolvedUrl("themes.json"))
+  readonly property string uiPrefsPath: {
+    var xdg = String(Quickshell.env("XDG_STATE_HOME") || "").trim()
+    var base = xdg !== "" ? xdg : (String(Quickshell.env("HOME") || "") + "/.local/state")
+    return base + "/omarchy/cliamp-ui-prefs.json"
+  }
+
+  function parseJsonObject(raw) {
+    var s = String(raw || "").trim()
+    if (s === "") return ({})
+    try {
+      var parsed = JSON.parse(s)
+      return (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : ({})
+    } catch (e) {
+      return ({})
+    }
+  }
+
+  function resolveThemeId(rawId, themesMap) {
+    if (typeof rawId === "string" && themesMap && Object.prototype.hasOwnProperty.call(themesMap, rawId)) {
+      return rawId
+    }
+    return "default"
+  }
+
+  property var themesMap: parseJsonObject(themesFile.text())
+
+  FileView {
+    id: themesFile
+    path: root.themesJsonPath
+    blockAllReads: true
+    watchChanges: false
+    printErrors: false
+    onLoaded: root.themesMap = root.parseJsonObject(text())
+    onLoadFailed: root.themesMap = ({})
+  }
+
+  FileView {
+    id: uiPrefsFile
+    path: root.uiPrefsPath
+    blockAllReads: true
+    watchChanges: false
+    printErrors: false
+    onLoaded: {
+      var loaded = root.parseJsonObject(text())
+      if (loaded && Object.keys(loaded).length > 0) root.uiPrefs = loaded
+    }
+  }
+
+  readonly property string themeId: root.resolveThemeId(
+    root.savedTheme !== "" ? root.savedTheme : (root.uiPrefs && root.uiPrefs.theme),
+    root.themesMap
+  )
+  readonly property bool isTuiTheme: root.themeId === "tui"
+  readonly property var activeTheme: (root.themesMap && Object.prototype.hasOwnProperty.call(root.themesMap, root.themeId))
+    ? root.themesMap[root.themeId]
+    : null
+  readonly property bool useCustomTheme: root.isTuiTheme && root.activeTheme !== null
+  readonly property color themeBg: root.useCustomTheme ? Commons.Color.background : Commons.Color.popups.background
+  readonly property color themeSurface: Commons.Color.popups.background
+  readonly property color themeBorder: root.useCustomTheme
+    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
+    : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42)
+  readonly property color themeAccent: Commons.Color.accent
+  readonly property color themeText: root.barForeground
+  readonly property color themePopupText: Commons.Color.popups.text
+  readonly property color themeOnAccent: Commons.Color.background
+  readonly property string themeBarFont: root.useCustomTheme
+    ? String(root.activeTheme.fontFamily || "JetBrainsMono Nerd Font")
+    : (root.bar ? root.bar.fontFamily : Commons.Style.font.family)
+  readonly property string themePopupFont: root.useCustomTheme
+    ? String(root.activeTheme.fontFamily || "JetBrainsMono Nerd Font")
+    : Commons.Style.font.family
+  readonly property int themeRadius: root.useCustomTheme ? Math.max(0, Number(root.activeTheme.radius || 0)) : Commons.Style.cornerRadius
+  readonly property int themeBorderWidth: root.useCustomTheme ? Math.max(0, Number(root.activeTheme.borderWidth || 1)) : 1
+  readonly property var themeVisColors: null
 
   Commons.Translations {
     id: strings
@@ -58,7 +137,31 @@ BarWidget {
 
   readonly property bool opened: popupOpen || visualizerMenuOpen || barMenuOpen
 
+  function findMainBarWidget() {
+    if (!root.bar || !root.bar.moduleSlots) return root
+    var slots = root.bar.moduleSlots
+    var mainName = String(root.mainMonitorName || "")
+    var fallbackPrimary = null
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i]
+      if (!slot || !slot.activeItem || slot.moduleName !== root.moduleName) continue
+      var item = slot.activeItem
+      if (typeof item.open !== "function") continue
+      var win = item.QsWindow ? item.QsWindow.window : null
+      var scr = win ? win.screen : null
+      var sName = scr ? String(scr.name || "") : ""
+      if (mainName !== "" && sName === mainName) return item
+      if (!fallbackPrimary && scr && scr.x === 0 && scr.y === 0) fallbackPrimary = item
+    }
+    return fallbackPrimary || root
+  }
+
   function open() {
+    var target = root.findMainBarWidget()
+    if (target && target !== root) {
+      target.open()
+      return
+    }
     visualizerMenuOpen = false
     barMenuOpen = false
     popupOpen = true
@@ -91,11 +194,14 @@ BarWidget {
   function setUiPref(key, value) {
     var k = String(key || "")
     if (!k) return
+    var nextVal = value
+    if (k === "theme") nextVal = root.resolveThemeId(value, root.themesMap)
     var next = Object.assign({}, root.uiPrefs || {})
-    next[k] = value
+    next[k] = nextVal
     root.uiPrefs = next
-    if (k === "popupScale") root.savedPopupScale = String(value || "")
-    var wireVal = (typeof value === "boolean") ? (value ? "true" : "false") : String(value)
+    if (k === "popupScale") root.savedPopupScale = String(nextVal || "")
+    if (k === "theme") root.savedTheme = String(nextVal || "")
+    var wireVal = (typeof nextVal === "boolean") ? (nextVal ? "true" : "false") : String(nextVal)
     root.runVisCtl(["set-ui-pref", k, wireVal])
     Qt.callLater(root.recomputeAvailableWidth)
   }
@@ -111,18 +217,14 @@ BarWidget {
     root.barMenuOpen = false
     root.visualizerMenuOpen = false
     root.popupOpen = true
-    Qt.callLater(function() {
-      if (root.popupOpen) cliampPopup.openSettings()
-    })
+    cliampPopup.openSettings()
   }
 
   function openAccountsFromBar() {
     root.barMenuOpen = false
     root.visualizerMenuOpen = false
     root.popupOpen = true
-    Qt.callLater(function() {
-      if (root.popupOpen) cliampPopup.openServiceSetup("accounts")
-    })
+    cliampPopup.openServiceSetup("accounts")
   }
 
   function openFullTui() {
@@ -177,9 +279,14 @@ BarWidget {
   readonly property bool showBarArt: (root.uiPrefs && root.uiPrefs.showBarArt !== undefined && root.uiPrefs.showBarArt !== null)
     ? !!root.uiPrefs.showBarArt
     : (root.setting("showBarArt", false) === true)
-  readonly property bool barArtActive: root.barVisibleOnScreen && root.showBarArt && !root.vertical
+  readonly property bool barArtActive: root.barVisibleOnScreen && root.showBarArt && !root.vertical && !root.isTuiTheme
   readonly property bool showBarVisualizer: !(root.uiPrefs && root.uiPrefs.showBarVisualizer === false)
+  readonly property bool showPopupVisualizer: !!(root.uiPrefs && root.uiPrefs.showPopupVisualizer === true)
   readonly property bool scrollBarTitle: !(root.uiPrefs && root.uiPrefs.scrollBarTitle === false)
+  readonly property bool hotkeyEnabled: !!(root.uiPrefs && root.uiPrefs.hotkeyEnabled === true)
+  readonly property string hotkeyCombo: (root.uiPrefs && root.uiPrefs.hotkey && String(root.uiPrefs.hotkey) !== "")
+    ? String(root.uiPrefs.hotkey)
+    : "SUPER + SHIFT + M"
   readonly property string barWidthPreset: (root.uiPrefs && root.uiPrefs.barWidthPreset)
     ? String(root.uiPrefs.barWidthPreset)
     : "auto"
@@ -206,9 +313,10 @@ BarWidget {
       root.bars,
       root.energy,
       root.frame,
-      root.barForeground,
-      Commons.Color.accent,
-      root.visState
+      root.themeText,
+      root.themeAccent,
+      root.visState,
+      root.themeVisColors
     )
   }
 
@@ -306,6 +414,8 @@ BarWidget {
   }
 
   onBarForegroundChanged: requestEqPaint()
+  onThemeIdChanged: requestEqPaint()
+  onThemesMapChanged: requestEqPaint()
   onVerticalChanged: requestEqPaint()
   onVisualizerPresetChanged: {
     root.visState = ({ peaks: [] })
@@ -320,6 +430,18 @@ BarWidget {
   Connections {
     target: Commons.Color
     function onAccentChanged() { root.requestEqPaint() }
+  }
+
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (!event) return
+      if (event.name === "configreloaded" && root.hotkeyEnabled) {
+        root.runVisCtl(["sync-hotkey"])
+      } else if (event.name === "monitoradded" || event.name === "monitorremoved") {
+        root.runVisCtl(["sync-hotkey"])
+      }
+    }
   }
 
   Process {
@@ -347,6 +469,12 @@ BarWidget {
             }
             if (obj.uiPrefs && typeof obj.uiPrefs === "object") {
               root.uiPrefs = obj.uiPrefs
+              if (obj.uiPrefs.theme && root.savedTheme === "") {
+                root.savedTheme = root.resolveThemeId(obj.uiPrefs.theme, root.themesMap)
+              }
+            }
+            if (obj.mainMonitor && String(obj.mainMonitor) !== "") {
+              root.mainMonitorName = String(obj.mainMonitor)
             }
           }
         } catch (e) {}
@@ -398,16 +526,19 @@ BarWidget {
     }
   }
 
+  readonly property bool eqNeeded: (root.barVisibleOnScreen && root.showBarVisualizer && root.visualizerPreset !== "None")
+    || (root.popupOpen && (root.showPopupVisualizer || root.isTuiTheme))
+
   Process {
     id: eqProc
-    running: root.barVisibleOnScreen && root.showBarVisualizer && root.visualizerPreset !== "None"
+    running: root.eqNeeded
     command: ["python3", "-I", "-u", root.eqScriptPath]
     stdout: SplitParser {
       onRead: function(line) { root.parseFrame(line) }
     }
     onExited: {
       root.eqRunning = false
-      if (root.barVisibleOnScreen && root.showBarVisualizer && root.visualizerPreset !== "None") restartTimer.restart()
+      if (root.eqNeeded) restartTimer.restart()
     }
   }
 
@@ -416,7 +547,7 @@ BarWidget {
     interval: 2000
     repeat: false
     onTriggered: {
-      if (root.barVisibleOnScreen && root.showBarVisualizer && root.visualizerPreset !== "None" && !eqProc.running) eqProc.running = true
+      if (root.eqNeeded && !eqProc.running) eqProc.running = true
     }
   }
 
@@ -453,16 +584,17 @@ BarWidget {
   readonly property int rowSpacing: Commons.Style.space(compactBar ? 6 : 9)
   readonly property int visCols: {
     var base = Math.max(8, Math.min(22, root.count || 22))
+    if (root.isTuiTheme) return Math.min(base, 12)
     if (root.maxWidgetBudget < Commons.Style.space(210)) return Math.min(base, 10)
     if (root.maxWidgetBudget < Commons.Style.space(300)) return Math.min(base, 16)
     return base
   }
   readonly property int visColPitch: root.compactBar ? 3 : Math.max(3, Math.round(Commons.Style.space(4)))
-  readonly property bool allowBarArt: root.showBarArt && barArt.ready && root.maxWidgetBudget >= Commons.Style.space(185)
+  readonly property bool allowBarArt: root.showBarArt && !root.isTuiTheme && barArt.ready && root.maxWidgetBudget >= Commons.Style.space(185)
   readonly property real fixedChromeWidth: {
     var visW = root.showBarVisualizer ? (root.visCols * root.visColPitch + 1) : 0
     var artW = root.allowBarArt ? barArtSlot.artSize : 0
-    var gaps = (root.showBarVisualizer ? 2 : 0) + (root.allowBarArt ? 2 : 1)
+    var gaps = (root.showBarVisualizer ? (root.isTuiTheme ? 1 : 2) : 0) + (root.allowBarArt ? 2 : 1)
     return root.leftPadding + root.rightPadding + visW + transportRow.implicitWidth + artW + gaps * root.rowSpacing
   }
   readonly property real maxTrackWidth: {
@@ -678,9 +810,9 @@ BarWidget {
       onPaint: root.paintVisualizer(getContext("2d"), width, height, root.visCols, 7)
     }
 
-    // Subtle divider between Rain EQ and transport controls
+    // Subtle divider between Rain EQ and transport controls (omitted in TUI bar layout)
     Rectangle {
-      visible: root.showBarVisualizer
+      visible: root.showBarVisualizer && !root.isTuiTheme
       width: visible ? 1 : 0
       height: Commons.Style.space(12)
       anchors.verticalCenter: parent.verticalCenter
@@ -700,9 +832,9 @@ BarWidget {
         text: "\u{F04AE}"
         anchors.verticalCenter: parent.verticalCenter
         color: prevHover.containsMouse
-          ? Commons.Color.accent
-          : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, root.hasMedia ? 0.78 : 0.35)
-        font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
+          ? root.themeAccent
+          : Qt.rgba(root.themeText.r, root.themeText.g, root.themeText.b, root.hasMedia ? 0.78 : 0.35)
+        font.family: root.isTuiTheme ? root.themeBarFont : (root.bar ? root.bar.fontFamily : Commons.Style.font.family)
         font.pixelSize: Commons.Style.font.body + 1
 
         MouseArea {
@@ -717,10 +849,38 @@ BarWidget {
         }
       }
 
+      // Terminal-native play/pause glyph in TUI bar mode
+      Text {
+        visible: root.isTuiTheme
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: root.isPlaying ? "❚❚" : "▶"
+        color: tuiPlayHover.containsMouse
+          ? Qt.lighter(root.themeAccent, 1.15)
+          : (root.hasMedia
+              ? root.themeAccent
+              : Qt.rgba(root.themeAccent.r, root.themeAccent.g, root.themeAccent.b, 0.55))
+        font.family: root.themeBarFont
+        font.pixelSize: Commons.Style.font.body
+        font.bold: true
+
+        MouseArea {
+          id: tuiPlayHover
+          anchors.fill: parent
+          anchors.margins: -Commons.Style.space(3)
+          hoverEnabled: true
+          cursorShape: root.hasMedia ? Qt.PointingHandCursor : Qt.ArrowCursor
+          onClicked: if (root.activePlayer) root.activePlayer.togglePlaying()
+          onEntered: if (root.bar) root.bar.showTooltip(root, root.isPlaying ? strings.t("tooltip.pause") : strings.t("tooltip.play"))
+          onExited: if (root.bar) root.bar.hideTooltip(root)
+        }
+      }
+
       Item {
         id: barPlayWrap
+        visible: !root.isTuiTheme
         readonly property int coreSize: Math.max(Commons.Style.space(18), Math.min(Commons.Style.space(22), root.barSize - Commons.Style.space(6)))
-        width: coreSize + Commons.Style.space(4)
+        width: visible ? (coreSize + Commons.Style.space(4)) : 0
         height: coreSize + Commons.Style.space(4)
         anchors.verticalCenter: parent.verticalCenter
 
@@ -731,9 +891,9 @@ BarWidget {
           height: parent.height
           radius: width / 2
           color: Qt.rgba(
-            Commons.Color.accent.r,
-            Commons.Color.accent.g,
-            Commons.Color.accent.b,
+            root.themeAccent.r,
+            root.themeAccent.g,
+            root.themeAccent.b,
             playHover.containsMouse ? 0.42 : (root.isPlaying ? 0.34 : (root.hasMedia ? 0.24 : 0.14))
           )
           Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
@@ -746,17 +906,17 @@ BarWidget {
           height: barPlayWrap.coreSize
           radius: width / 2
           color: playHover.containsMouse
-            ? Qt.lighter(Commons.Color.accent, 1.12)
+            ? Qt.lighter(root.themeAccent, 1.12)
             : (root.hasMedia
-                ? Commons.Color.accent
-                : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45))
+                ? root.themeAccent
+                : Qt.rgba(root.themeAccent.r, root.themeAccent.g, root.themeAccent.b, 0.45))
           Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
 
           Text {
             anchors.centerIn: parent
             textFormat: Text.PlainText
             text: root.isPlaying ? "\u{F03E4}" : "\u{F040A}"
-            color: Commons.Color.background
+            color: root.themeOnAccent
             font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
             font.pixelSize: Commons.Style.font.bodySmall + 1
           }
@@ -779,9 +939,9 @@ BarWidget {
         text: "\u{F04AD}"
         anchors.verticalCenter: parent.verticalCenter
         color: nextHover.containsMouse
-          ? Commons.Color.accent
-          : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, root.hasMedia ? 0.78 : 0.35)
-        font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
+          ? root.themeAccent
+          : Qt.rgba(root.themeText.r, root.themeText.g, root.themeText.b, root.hasMedia ? 0.78 : 0.35)
+        font.family: root.isTuiTheme ? root.themeBarFont : (root.bar ? root.bar.fontFamily : Commons.Style.font.family)
         font.pixelSize: Commons.Style.font.body + 1
 
         MouseArea {
@@ -812,12 +972,14 @@ BarWidget {
         height: barArtSlot.artSize
         artUrl: root.cachedBarArtUrl
         activeLoad: root.barArtActive
-        cornerRadius: Math.min(Commons.Style.space(5), Math.round(barArtSlot.artSize * 0.24))
+        cornerRadius: root.useCustomTheme
+          ? Math.min(root.themeRadius, Math.round(barArtSlot.artSize * 0.24))
+          : Math.min(Commons.Style.space(5), Math.round(barArtSlot.artSize * 0.24))
         showFallback: false
-        borderWidth: 1
+        borderWidth: root.themeBorderWidth
         borderColor: root.isPlaying
-          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.55)
-          : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.22)
+          ? Qt.rgba(root.themeAccent.r, root.themeAccent.g, root.themeAccent.b, 0.55)
+          : (root.useCustomTheme ? root.themeBorder : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.22))
         cacheImage: false
       }
 
@@ -851,8 +1013,10 @@ BarWidget {
         id: trackMeasure
         visible: false
         textFormat: Text.PlainText
-        text: (root.hasMedia && root.displayTrack !== "") ? root.displayTrack : strings.t("app.name")
-        font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
+        text: root.isTuiTheme
+          ? (root.hasMedia ? (root.trackTitle !== "" ? root.trackTitle : root.displayTrack) : "idle")
+          : ((root.hasMedia && root.displayTrack !== "") ? root.displayTrack : strings.t("app.name"))
+        font.family: root.themeBarFont
         font.pixelSize: Commons.Style.font.body
       }
 
@@ -861,11 +1025,11 @@ BarWidget {
         textFormat: Text.PlainText
         text: trackMeasure.text
         color: trackHover.containsMouse || root.popupOpen
-          ? Commons.Color.accent
+          ? root.themeAccent
           : (root.hasMedia
-              ? root.barForeground
-              : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.58))
-        font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
+              ? root.themeText
+              : Qt.rgba(root.themeText.r, root.themeText.g, root.themeText.b, 0.58))
+        font.family: root.themeBarFont
         font.pixelSize: Commons.Style.font.body
         anchors.verticalCenter: parent.verticalCenter
 
@@ -966,7 +1130,9 @@ BarWidget {
       width: Commons.Style.space(12)
       height: visible ? 1 : 0
       anchors.horizontalCenter: parent.horizontalCenter
-      color: Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.18)
+      color: root.useCustomTheme
+        ? root.themeBorder
+        : Qt.rgba(root.barForeground.r, root.barForeground.g, root.barForeground.b, 0.18)
     }
 
     Item {
@@ -980,11 +1146,11 @@ BarWidget {
         anchors.centerIn: parent
         width: parent.width
         height: parent.height
-        radius: width / 2
+        radius: (root.useCustomTheme && root.themeRadius <= 2) ? root.themeRadius : (width / 2)
         color: Qt.rgba(
-          Commons.Color.accent.r,
-          Commons.Color.accent.g,
-          Commons.Color.accent.b,
+          root.themeAccent.r,
+          root.themeAccent.g,
+          root.themeAccent.b,
           verticalPlayHover.containsMouse || root.popupOpen ? 0.42 : (root.isPlaying ? 0.34 : (root.hasMedia ? 0.24 : 0.14))
         )
         Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
@@ -994,19 +1160,19 @@ BarWidget {
         anchors.centerIn: parent
         width: verticalPlayWrap.coreSize
         height: verticalPlayWrap.coreSize
-        radius: width / 2
+        radius: (root.useCustomTheme && root.themeRadius <= 2) ? root.themeRadius : (width / 2)
         color: verticalPlayHover.containsMouse || root.popupOpen
-          ? Qt.lighter(Commons.Color.accent, 1.12)
+          ? Qt.lighter(root.themeAccent, 1.12)
           : (root.hasMedia
-              ? Commons.Color.accent
-              : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45))
+              ? root.themeAccent
+              : Qt.rgba(root.themeAccent.r, root.themeAccent.g, root.themeAccent.b, 0.45))
         Behavior on color { ColorAnimation { duration: Commons.Style.duration(140) } }
 
         Text {
           anchors.centerIn: parent
           textFormat: Text.PlainText
           text: root.isPlaying ? "\u{F03E4}" : "\u{F040A}"
-          color: Commons.Color.background
+          color: root.themeOnAccent
           font.family: root.bar ? root.bar.fontFamily : Commons.Style.font.family
           font.pixelSize: Commons.Style.font.bodySmall + 1
         }
@@ -1052,17 +1218,20 @@ BarWidget {
     bar: root.bar
     owner: barMenuOwner
     open: root.barMenuOpen
-    padding: Commons.Style.space(8)
+    padding: 0
     contentWidth: barOptionsMenu.fittedContentWidth(Commons.Style.space(224))
-    contentHeight: barOptionsMenu.fittedContentHeight(barMenuCol.implicitHeight)
-    borderSpec: Commons.Border.flat(
-      Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42),
-      1
-    )
+    contentHeight: barOptionsMenu.fittedContentHeight(barMenuCol.implicitHeight + Commons.Style.space(16))
+    borderSpec: Commons.Border.flat(root.themeBorder, root.themeBorderWidth)
+
+    Rectangle {
+      anchors.fill: parent
+      radius: root.themeRadius
+      color: root.useCustomTheme ? root.themeBg : "transparent"
 
     Column {
       id: barMenuCol
-      width: parent.width
+      anchors.fill: parent
+      anchors.margins: Commons.Style.space(8)
       spacing: Commons.Style.space(3)
       LayoutMirroring.enabled: Commons.I18n.rightToLeft
       LayoutMirroring.childrenInherit: true
@@ -1071,9 +1240,9 @@ BarWidget {
       Rectangle {
         width: parent.width
         height: Commons.Style.space(30)
-        radius: Math.max(4, Commons.Style.cornerRadius - 2)
+        radius: root.useCustomTheme ? root.themeRadius : Math.max(4, Commons.Style.cornerRadius - 2)
         color: openTuiArea.containsMouse
-          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+          ? Qt.rgba(root.themeAccent.r, root.themeAccent.g, root.themeAccent.b, 0.18)
           : "transparent"
 
         Row {
@@ -1089,8 +1258,8 @@ BarWidget {
             textFormat: Text.PlainText
             text: "\u{F018D}"
             color: openTuiArea.containsMouse
-              ? Commons.Color.accent
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
+              ? root.themeAccent
+              : Qt.rgba(root.themePopupText.r, root.themePopupText.g, root.themePopupText.b, 0.80)
             font.family: Commons.Style.font.family
             font.pixelSize: Commons.Style.font.body
           }
@@ -1099,8 +1268,8 @@ BarWidget {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: strings.t("menu.openCliamp")
-            color: openTuiArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text
-            font.family: Commons.Style.font.family
+            color: openTuiArea.containsMouse ? root.themeAccent : root.themePopupText
+            font.family: root.themePopupFont
             font.pixelSize: Commons.Style.font.bodySmall
             font.bold: openTuiArea.containsMouse
           }
@@ -1119,9 +1288,9 @@ BarWidget {
       Rectangle {
         width: parent.width
         height: Commons.Style.space(30)
-        radius: Math.max(4, Commons.Style.cornerRadius - 2)
+        radius: root.useCustomTheme ? root.themeRadius : Math.max(4, Commons.Style.cornerRadius - 2)
         color: openSetArea.containsMouse
-          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+          ? Qt.rgba(root.themeAccent.r, root.themeAccent.g, root.themeAccent.b, 0.18)
           : "transparent"
 
         Row {
@@ -1137,8 +1306,8 @@ BarWidget {
             textFormat: Text.PlainText
             text: "\u{F0493}"
             color: openSetArea.containsMouse
-              ? Commons.Color.accent
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
+              ? root.themeAccent
+              : Qt.rgba(root.themePopupText.r, root.themePopupText.g, root.themePopupText.b, 0.80)
             font.family: Commons.Style.font.family
             font.pixelSize: Commons.Style.font.body
           }
@@ -1147,8 +1316,8 @@ BarWidget {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: strings.t("menu.settings")
-            color: openSetArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text
-            font.family: Commons.Style.font.family
+            color: openSetArea.containsMouse ? root.themeAccent : root.themePopupText
+            font.family: root.themePopupFont
             font.pixelSize: Commons.Style.font.bodySmall
             font.bold: openSetArea.containsMouse
           }
@@ -1167,9 +1336,9 @@ BarWidget {
       Rectangle {
         width: parent.width
         height: Commons.Style.space(30)
-        radius: Math.max(4, Commons.Style.cornerRadius - 2)
+        radius: root.useCustomTheme ? root.themeRadius : Math.max(4, Commons.Style.cornerRadius - 2)
         color: openAcctArea.containsMouse
-          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+          ? Qt.rgba(root.themeAccent.r, root.themeAccent.g, root.themeAccent.b, 0.18)
           : "transparent"
 
         Row {
@@ -1185,8 +1354,8 @@ BarWidget {
             textFormat: Text.PlainText
             text: "\u{F06A9}"
             color: openAcctArea.containsMouse
-              ? Commons.Color.accent
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.80)
+              ? root.themeAccent
+              : Qt.rgba(root.themePopupText.r, root.themePopupText.g, root.themePopupText.b, 0.80)
             font.family: Commons.Style.font.family
             font.pixelSize: Commons.Style.font.body
           }
@@ -1195,8 +1364,8 @@ BarWidget {
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: strings.t("menu.accountsSetup")
-            color: openAcctArea.containsMouse ? Commons.Color.accent : Commons.Color.popups.text
-            font.family: Commons.Style.font.family
+            color: openAcctArea.containsMouse ? root.themeAccent : root.themePopupText
+            font.family: root.themePopupFont
             font.pixelSize: Commons.Style.font.bodySmall
             font.bold: openAcctArea.containsMouse
           }
@@ -1211,6 +1380,7 @@ BarWidget {
         }
       }
     }
+    }
   }
 
   VisualizerMenu {
@@ -1223,6 +1393,8 @@ BarWidget {
     popupScale: root.popupScalePreset
     activePreset: root.visualizerPreset
     presets: root.visualizerPresets
+    themeId: root.themeId
+    themesMap: root.themesMap
     onPresetSelected: function(name) { root.setVisualizer(name) }
   }
 
@@ -1235,9 +1407,18 @@ BarWidget {
     open: root.popupOpen
     popupScale: root.popupScalePreset
     tabStyle: root.tabStyle
+    themeId: root.themeId
+    themesMap: root.themesMap
+    visBars: root.bars
+    visEnergy: root.energy
+    visFrame: root.frame
+    visPreset: root.visualizerPreset
     showBarArtPref: root.showBarArt
     showBarVisualizerPref: root.showBarVisualizer
+    showPopupVisualizerPref: root.showPopupVisualizer
     scrollBarTitlePref: root.scrollBarTitle
+    hotkeyEnabledPref: root.hotkeyEnabled
+    hotkeyComboPref: root.hotkeyCombo
     barWidthPresetPref: root.barWidthPreset
     mprisTitle: root.popupPlayer ? String(root.popupPlayer.trackTitle || "") : ""
     mprisArtist: root.popupPlayer ? String(root.popupPlayer.trackArtist || "") : ""

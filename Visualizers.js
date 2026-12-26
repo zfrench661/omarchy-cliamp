@@ -60,43 +60,90 @@ function updatePeaks(state, bars, cols, energy, decay) {
   return state.peaks
 }
 
-function palette(fg, acc) {
-  var hi = { r: Math.min(1, fg.r * 1.08), g: Math.min(1, fg.g * 1.08), b: Math.min(1, fg.b * 1.08) }
-  var warm = { r: Math.min(1, acc.r * 1.15), g: Math.min(1, acc.g * 0.92 + 0.08), b: Math.max(0, acc.b * 0.72) }
-  var mid = { r: (fg.r + acc.r) * 0.5, g: (fg.g + acc.g) * 0.52, b: (fg.b + acc.b) * 0.52 }
+function parseHexColor(val, fallback) {
+  if (val && typeof val === "object" && typeof val.r === "number" && typeof val.g === "number" && typeof val.b === "number") {
+    return { r: clamp01(val.r), g: clamp01(val.g), b: clamp01(val.b) }
+  }
+  if (typeof val === "string") {
+    var s = val.trim()
+    if (s.length === 7 && s.charAt(0) === "#") {
+      var r = parseInt(s.slice(1, 3), 16)
+      var g = parseInt(s.slice(3, 5), 16)
+      var b = parseInt(s.slice(5, 7), 16)
+      if (!isNaN(r) && !isNaN(g) && !isNaN(b)) {
+        return { r: r / 255.0, g: g / 255.0, b: b / 255.0 }
+      }
+    }
+  }
+  return fallback
+}
+
+function palette(fg, acc, visColors) {
+  if (Array.isArray(visColors) && visColors.length >= 3) {
+    var low = parseHexColor(visColors[0], fg)
+    var mid = parseHexColor(visColors[1], acc)
+    var hi = parseHexColor(visColors[2], fg)
+    var warm = {
+      r: clamp01(mid.r * 0.6 + hi.r * 0.4),
+      g: clamp01(mid.g * 0.6 + hi.g * 0.4),
+      b: clamp01(mid.b * 0.6 + hi.b * 0.4)
+    }
+    return {
+      fg: low,
+      acc: mid,
+      hi: hi,
+      warm: warm,
+      mid: low,
+      hiCol: rgba(hi.r, hi.g, hi.b, 0.98),
+      accCol: rgba(mid.r, mid.g, mid.b, 0.90),
+      accSoft: rgba(mid.r, mid.g, mid.b, 0.38),
+      accFaint: rgba(low.r, low.g, low.b, 0.24),
+      midCol: rgba(low.r, low.g, low.b, 0.65),
+      fgSoft: rgba(low.r, low.g, low.b, 0.34),
+      tailCol: rgba(low.r, low.g, low.b, 0.68)
+    }
+  }
+  var hiDef = { r: Math.min(1, fg.r * 1.08), g: Math.min(1, fg.g * 1.08), b: Math.min(1, fg.b * 1.08) }
+  var warmDef = { r: Math.min(1, acc.r * 1.15), g: Math.min(1, acc.g * 0.92 + 0.08), b: Math.max(0, acc.b * 0.72) }
+  var midDef = { r: (fg.r + acc.r) * 0.5, g: (fg.g + acc.g) * 0.52, b: (fg.b + acc.b) * 0.52 }
   return {
     fg: fg,
     acc: acc,
-    hi: hi,
-    warm: warm,
-    mid: mid,
-    hiCol: rgba(hi.r, hi.g, hi.b, 0.96),
+    hi: hiDef,
+    warm: warmDef,
+    mid: midDef,
+    hiCol: rgba(hiDef.r, hiDef.g, hiDef.b, 0.96),
     accCol: rgba(acc.r, acc.g, acc.b, 0.88),
     accSoft: rgba(acc.r, acc.g, acc.b, 0.35),
     accFaint: rgba(acc.r, acc.g, acc.b, 0.16),
-    midCol: rgba(mid.r, mid.g, mid.b, 0.55),
-    fgSoft: rgba(fg.r, fg.g, fg.b, 0.28)
+    midCol: rgba(midDef.r, midDef.g, midDef.b, 0.55),
+    fgSoft: rgba(fg.r, fg.g, fg.b, 0.28),
+    tailCol: ""
   }
 }
 
 function paintRain(ctx, w, h, cols, rows, bars, energy, frame, pal) {
+  var large = w > 180
   var colPitch = w / cols
-  var barW = Math.max(1.5, Math.min(2.5, colPitch * 0.52))
+  var maxBarW = large ? Math.min(9, colPitch * 0.44) : 2.5
+  var barW = Math.max(1.5, Math.min(maxBarW, colPitch * 0.52))
   var rowH = h / rows
   var tick = Math.floor(frame / 2)
 
-  var tailCol = rgba(
+  var tailCol = pal.tailCol || rgba(
     Math.min(1, (pal.fg.r + pal.acc.r) * 0.5),
     Math.min(1, (pal.fg.g + pal.acc.g) * 0.55),
     Math.min(1, (pal.fg.b + pal.acc.b) * 0.55),
-    0.44
+    large ? 0.56 : 0.44
   )
 
   for (var c = 0; c < cols; c++) {
-    var eff = energy > 0.015 ? Math.max(0.22, bandAt(bars, c, cols, energy)) : 0.16
+    var eff = energy > 0.015
+      ? Math.max(large ? 0.42 : 0.22, bandAt(bars, c, cols, energy))
+      : (large ? 0.24 : 0.16)
     var seed = (c * 7919 + 104729) >>> 0
     var speed = 1 + (seed % 2)
-    var dropLen = 3 + (Math.floor(seed / 7) % 2)
+    var dropLen = (large ? 5 : 3) + (Math.floor(seed / 7) % 2)
     var cycleLen = rows + 2
     var offset1 = Math.floor(seed / 13) % cycleLen
     var offset2 = (offset1 + Math.floor(cycleLen / 2)) % cycleLen
@@ -109,26 +156,28 @@ function paintRain(ctx, w, h, cols, rows, bars, energy, frame, pal) {
       var rowNorm = (rows - 1 - r) / rows
       if (rowNorm >= eff) continue
       var d1 = pos1 - r
-      var d2 = (eff > 0.45) ? (pos2 - r) : -1
+      var d2 = (eff > (large ? 0.35 : 0.45)) ? (pos2 - r) : -1
       var dist = (d1 >= 0 && d1 < dropLen) ? d1 : ((d2 >= 0 && d2 < dropLen) ? d2 : -1)
       var y = Math.round(r * rowH)
       if (dist === 0) {
         ctx.fillStyle = pal.hiCol
-        ctx.fillRect(x, y, barW, Math.max(2, Math.ceil(rowH)))
+        ctx.fillRect(x, y, barW, Math.max(2, Math.ceil(rowH * 0.85)))
         drew = true
       } else if (dist === 1) {
         ctx.fillStyle = pal.accCol
-        ctx.fillRect(x, y, barW, Math.max(2, Math.floor(rowH)))
+        ctx.fillRect(x, y, barW, Math.max(2, Math.floor(rowH * 0.78)))
         drew = true
       } else if (dist >= 2 && dist < dropLen) {
         ctx.fillStyle = tailCol
-        ctx.fillRect(x, y + 1, Math.max(1, barW * 0.75), Math.max(1, Math.floor(rowH * 0.65)))
+        var fadeScale = Math.max(0.45, 1.0 - (dist - 1) * 0.15)
+        var tw = Math.max(1, barW * (0.78 * fadeScale))
+        ctx.fillRect(x + (barW - tw) * 0.5, y + 1, tw, Math.max(1, Math.floor(rowH * 0.62)))
         drew = true
       }
     }
     if (!drew) {
       ctx.fillStyle = pal.accFaint
-      ctx.fillRect(x, Math.round((rows - 1) * rowH) + 1, barW, 1.5)
+      ctx.fillRect(x, Math.round((rows - 1) * rowH) + 1, barW, large ? Math.max(2, Math.min(4, rowH * 0.15)) : 1.5)
     }
   }
 }
@@ -921,11 +970,11 @@ function paintNone(ctx, w, h, pal) {
   ctx.fill()
 }
 
-function paint(preset, ctx, w, h, cols, rows, bars, energy, frame, fg, acc, state) {
+function paint(preset, ctx, w, h, cols, rows, bars, energy, frame, fg, acc, state, visColors) {
   ctx.clearRect(0, 0, w, h)
   if (cols <= 0 || rows <= 0 || w <= 0 || h <= 0) return
 
-  var pal = palette(fg, acc)
+  var pal = palette(fg, acc, visColors)
   var name = String(preset || "Rain")
   var st = state || ({})
 

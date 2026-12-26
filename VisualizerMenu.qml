@@ -12,6 +12,34 @@ PopupCard {
   property string popupScale: "auto"
   property string activePreset: "Rain"
   property var presets: Visualizers.FALLBACK_PRESETS
+  property string themeId: "default"
+  property var themesMap: ({})
+
+  function resolveThemeId(rawId, themesMap) {
+    if (typeof rawId === "string" && themesMap && Object.prototype.hasOwnProperty.call(themesMap, rawId)) {
+      return rawId
+    }
+    return "default"
+  }
+
+  readonly property string resolvedThemeId: menu.resolveThemeId(menu.themeId, menu.themesMap)
+  readonly property var activeTheme: (menu.themesMap && Object.prototype.hasOwnProperty.call(menu.themesMap, menu.resolvedThemeId))
+    ? menu.themesMap[menu.resolvedThemeId]
+    : null
+  readonly property bool tCustom: menu.resolvedThemeId === "tui" && menu.activeTheme !== null
+  readonly property color tBg: menu.tCustom ? Commons.Color.background : Commons.Color.popups.background
+  readonly property color tSurface: Commons.Color.popups.background
+  readonly property color tBorder: menu.tCustom
+    ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.50)
+    : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42)
+  readonly property color tText: Commons.Color.popups.text
+  readonly property color tAccent: Commons.Color.accent
+  readonly property string tFont: menu.tCustom
+    ? String(menu.activeTheme.fontFamily || "JetBrainsMono Nerd Font")
+    : Commons.Style.font.family
+  readonly property int tRadius: menu.tCustom ? Math.max(0, Number(menu.activeTheme.radius || 0)) : Commons.Style.cornerRadius
+  readonly property int tBorderWidth: menu.tCustom ? Math.max(0, Number(menu.activeTheme.borderWidth || 1)) : 1
+  readonly property var tVisColors: null
 
   readonly property real screenDpr: {
     var d = Number(menu.devicePixelRatio) || 0
@@ -42,7 +70,7 @@ PopupCard {
     return strings ? strings.t(key) : (fallback || key)
   }
 
-  padding: menu.sc(10)
+  padding: 0
   contentWidth: menu.fittedContentWidth(Math.max(Commons.Style.space(228), menu.sc(268)))
   contentHeight: menu.cappedContentHeight(
     Math.min(
@@ -50,10 +78,7 @@ PopupCard {
       menu.availableCardHeight > 0 ? Math.round(menu.availableCardHeight * 0.68) : menu.sc(420)
     )
   )
-  borderSpec: Commons.Border.flat(
-    Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.42),
-    1
-  )
+  borderSpec: Commons.Border.flat(menu.tBorder, menu.tBorderWidth)
 
   onOpenChanged: {
     if (open) {
@@ -66,9 +91,15 @@ PopupCard {
     }
   }
 
+  Rectangle {
+    anchors.fill: parent
+    radius: menu.tRadius
+    color: menu.tCustom ? menu.tBg : "transparent"
+
   Item {
     id: menuBody
     anchors.fill: parent
+    anchors.margins: menu.sc(10)
     LayoutMirroring.enabled: Commons.I18n.rightToLeft
     LayoutMirroring.childrenInherit: true
 
@@ -87,8 +118,8 @@ PopupCard {
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
         text: menu.tr("menu.visualizerTitle", "Visualizer")
-        color: Commons.Color.popups.text
-        font.family: Commons.Style.font.family
+        color: menu.tText
+        font.family: menu.tFont
         font.pixelSize: Commons.Style.font.body
         font.bold: true
       }
@@ -100,8 +131,8 @@ PopupCard {
         elide: Text.ElideRight
         textFormat: Text.PlainText
         text: menu.activePreset
-        color: Commons.Color.accent
-        font.family: Commons.Style.font.family
+        color: menu.tAccent
+        font.family: menu.tFont
         font.pixelSize: Commons.Style.font.caption
         font.bold: true
       }
@@ -114,7 +145,9 @@ PopupCard {
       anchors.left: parent.left
       anchors.right: parent.right
       height: 1
-      color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
+      color: menu.tCustom
+        ? menu.tBorder
+        : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.12)
     }
 
     ListView {
@@ -140,14 +173,16 @@ PopupCard {
 
         width: presetList.width
         height: Math.max(Commons.Style.space(30), menu.sc(34))
-        radius: Math.max(4, Commons.Style.cornerRadius - 2)
+        radius: menu.tCustom ? menu.tRadius : Math.max(4, Commons.Style.cornerRadius - 2)
         color: isActive
-          ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.16)
+          ? Qt.rgba(menu.tAccent.r, menu.tAccent.g, menu.tAccent.b, 0.16)
           : (hovered
-              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.03))
-        border.width: isActive ? 1 : 0
-        border.color: Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.48)
+              ? (menu.tCustom ? Qt.lighter(menu.tSurface, 1.18) : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10))
+              : (menu.tCustom ? menu.tSurface : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.03)))
+        border.width: isActive ? menu.tBorderWidth : (menu.tCustom ? menu.tBorderWidth : 0)
+        border.color: isActive
+          ? Qt.rgba(menu.tAccent.r, menu.tAccent.g, menu.tAccent.b, 0.65)
+          : menu.tBorder
 
         MouseArea {
           id: rowMouse
@@ -168,13 +203,13 @@ PopupCard {
             id: previewFrameBox
             width: Commons.Style.space(52)
             height: Commons.Style.space(22)
-            radius: Commons.Style.space(4)
+            radius: menu.tCustom ? Math.min(menu.tRadius, Commons.Style.space(4)) : Commons.Style.space(4)
             anchors.verticalCenter: parent.verticalCenter
-            color: Qt.rgba(0, 0, 0, 0.28)
-            border.width: 1
+            color: menu.tCustom ? menu.tBg : Qt.rgba(0, 0, 0, 0.28)
+            border.width: menu.tBorderWidth
             border.color: presetRow.isActive
-              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.45)
-              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10)
+              ? Qt.rgba(menu.tAccent.r, menu.tAccent.g, menu.tAccent.b, 0.55)
+              : (menu.tCustom ? menu.tBorder : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.10))
 
             Canvas {
               id: previewCanvas
@@ -210,6 +245,12 @@ PopupCard {
                 function onAccentChanged() { previewCanvas.requestPaint() }
               }
 
+              Connections {
+                target: menu
+                function onResolvedThemeIdChanged() { previewCanvas.requestPaint() }
+                function onThemesMapChanged() { previewCanvas.requestPaint() }
+              }
+
               onWidthChanged: if (width > 0 && height > 0) requestPaint()
               onHeightChanged: if (width > 0 && height > 0) requestPaint()
 
@@ -225,9 +266,10 @@ PopupCard {
                   sampleBarsFor(tick),
                   presetRow.presetName === "None" ? 0 : 0.78,
                   tick,
-                  Commons.Color.popups.text,
-                  Commons.Color.accent,
-                  previewState
+                  menu.tText,
+                  menu.tAccent,
+                  previewState,
+                  menu.tVisColors
                 )
               }
             }
@@ -239,8 +281,8 @@ PopupCard {
             elide: Text.ElideRight
             textFormat: Text.PlainText
             text: presetRow.presetName
-            color: presetRow.isActive || presetRow.hovered ? Commons.Color.accent : Commons.Color.popups.text
-            font.family: Commons.Style.font.family
+            color: presetRow.isActive || presetRow.hovered ? menu.tAccent : menu.tText
+            font.family: menu.tFont
             font.pixelSize: Commons.Style.font.bodySmall
             font.bold: presetRow.isActive
           }
@@ -256,7 +298,7 @@ PopupCard {
               visible: presetRow.isActive
               textFormat: Text.PlainText
               text: "\u{F012C}"
-              color: Commons.Color.accent
+              color: menu.tAccent
               font.family: Commons.Style.font.family
               font.pixelSize: Commons.Style.font.bodySmall
               font.bold: true
@@ -265,5 +307,6 @@ PopupCard {
         }
       }
     }
+  }
   }
 }
