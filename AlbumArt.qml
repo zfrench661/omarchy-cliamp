@@ -1,9 +1,11 @@
 import QtQuick
 import QtQuick.Effects
+import Quickshell
 import qs.Commons as Commons
 
-// Rounded album artwork cover with safe URL filtering, DPR-bounded decoding,
-// and a themed glyph fallback when no art is available or still loading.
+// Rounded album artwork cover that ONLY loads verified local cache files
+// produced by art_cache.py (destination-validated, transfer-capped, magic-checked),
+// with DPR-bounded decoding and a themed glyph fallback.
 Item {
   id: artRoot
 
@@ -20,17 +22,21 @@ Item {
   property bool showFallback: true
   property bool cacheImage: true
 
-  function sanitizeUrl(raw) {
-    var s = String(raw || "").trim()
-    if (s === "" || s.length > 2048) return ""
-    var low = s.toLowerCase()
-    if (low.indexOf("http://") === 0 || low.indexOf("https://") === 0 || low.indexOf("file://") === 0) {
-      return s
-    }
-    return ""
+  readonly property string artCacheDirPrefix: {
+    var home = String(Quickshell.env("HOME") || "")
+    return home !== "" ? ("file://" + home + "/.cache/omarchy/cliamp-popup/art/") : ""
   }
 
-  readonly property string safeUrl: activeLoad ? sanitizeUrl(artUrl) : ""
+  function sanitizeLocalCacheUrl(raw) {
+    var s = String(raw || "").trim()
+    if (s === "" || s.length > 512 || artCacheDirPrefix === "") return ""
+    if (s.indexOf(artCacheDirPrefix) !== 0) return ""
+    var leaf = s.slice(artCacheDirPrefix.length)
+    if (!/^[0-9a-f]{32}\.(?:jpg|png|webp|gif)$/.test(leaf)) return ""
+    return s
+  }
+
+  readonly property string safeUrl: activeLoad ? sanitizeLocalCacheUrl(artUrl) : ""
   readonly property bool sized: width > 0 && height > 0
   readonly property bool ready: safeUrl !== "" && picture.status === Image.Ready
 

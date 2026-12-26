@@ -3,6 +3,7 @@
 
 import concurrent.futures
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -10,11 +11,61 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.parse
 import urllib.request
 import uuid
+
+_ART_CACHE_MOD = None
+
+
+def _art_cache():
+    global _ART_CACHE_MOD
+    if _ART_CACHE_MOD is None:
+        mod_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "art_cache.py")
+        spec = importlib.util.spec_from_file_location("cliamp_art_cache", mod_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _ART_CACHE_MOD = mod
+    return _ART_CACHE_MOD
+
+
+def atomic_write_text(path, content, mode=0o600):
+    """Atomically write text to path via an unpredictable 0600 staging file."""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(
+        prefix=f".{os.path.basename(path)}.",
+        suffix=".tmp",
+        dir=parent,
+    )
+    fd_owned = True
+    try:
+        os.fchmod(fd, mode)
+        fh = os.fdopen(fd, "w", encoding="utf-8")
+        fd_owned = False
+        with fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_json(path, obj, mode=0o600, **json_kwargs):
+    atomic_write_text(path, json.dumps(obj, **json_kwargs), mode=mode)
 
 HOME = os.path.expanduser("~")
 CLIAMP_OPEN = os.path.join(HOME, ".local", "bin", "cliamp-open")
@@ -535,11 +586,7 @@ def upsert_toml_section(path, section, updates):
         new_sec[insert_at:insert_at] = extra
         lines[sec_start:sec_end] = new_sec
 
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.writelines(lines)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    atomic_write_text(path, "".join(lines), mode=0o600)
 
 
 def clear_provider_caches(provider):
@@ -770,11 +817,7 @@ def load_enabled_sources(available):
 
 
 def save_enabled_sources(sources):
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    tmp = SOURCES_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"sources": sources}, fh, indent=2)
-    os.replace(tmp, SOURCES_FILE)
+    atomic_write_json(SOURCES_FILE, {"sources": sources}, indent=2)
 
 
 def load_quickplay_path():
@@ -796,10 +839,7 @@ def save_quickplay_path(path):
             if os.path.isfile(QUICKPLAY_FILE):
                 os.remove(QUICKPLAY_FILE)
             return
-        tmp = QUICKPLAY_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"path": str(path)}, fh)
-        os.replace(tmp, QUICKPLAY_FILE)
+        atomic_write_json(QUICKPLAY_FILE, {"path": str(path)})
     except OSError:
         pass
 
@@ -824,11 +864,7 @@ def load_context_state():
 
 def save_context_state(ctx):
     try:
-        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-        tmp = CONTEXT_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(ctx, fh)
-        os.replace(tmp, CONTEXT_FILE)
+        atomic_write_json(CONTEXT_FILE, ctx)
     except OSError:
         pass
 
@@ -855,11 +891,7 @@ def save_visualizer_name(name):
     if not VISUALIZER_RE.match(str(name or "")):
         return
     try:
-        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-        tmp = VISUALIZER_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"visualizer": str(name)}, fh)
-        os.replace(tmp, VISUALIZER_FILE)
+        atomic_write_json(VISUALIZER_FILE, {"visualizer": str(name)})
     except OSError:
         pass
 
@@ -932,12 +964,8 @@ def save_ui_pref(key, raw_value):
     else:
         raise RuntimeError(f"Unsupported preference key: {key}")
 
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     to_write = {pk: pv for pk, pv in prefs.items() if pv is not None and pv != ""}
-    tmp = UI_PREFS_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(to_write, fh, indent=2)
-    os.replace(tmp, UI_PREFS_FILE)
+    atomic_write_json(UI_PREFS_FILE, to_write, indent=2)
     return {"ok": True, "uiPrefs": prefs, "popupScale": prefs["popupScale"]}
 
 
@@ -966,6 +994,10 @@ def clear_all_caches():
             removed += 1
         except OSError:
             pass
+    try:
+        removed += _art_cache().clear_art_cache()
+    except Exception:
+        pass
     return {"ok": True, "clearedFiles": removed}
 
 
@@ -994,11 +1026,7 @@ def load_saved_podcasts():
 
 
 def save_saved_podcasts(items):
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    tmp = PODCASTS_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"items": items[:200]}, fh, indent=2)
-    os.replace(tmp, PODCASTS_FILE)
+    atomic_write_json(PODCASTS_FILE, {"items": items[:200]}, indent=2)
 
 
 def public_podcast_items(saved):
@@ -1156,11 +1184,7 @@ def load_yt_playlists():
 
 
 def save_yt_playlists(playlists):
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    tmp = YT_PLAYLISTS_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"playlists": playlists[:100]}, fh, indent=2)
-    os.replace(tmp, YT_PLAYLISTS_FILE)
+    atomic_write_json(YT_PLAYLISTS_FILE, {"playlists": playlists[:100]}, indent=2)
 
 
 def find_yt_playlist(playlist_id):
@@ -1213,11 +1237,7 @@ def load_playlist_art_map():
 
 
 def save_playlist_art_map(amap):
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    tmp = PLAYLIST_ART_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(amap, fh, indent=2)
-    os.replace(tmp, PLAYLIST_ART_FILE)
+    atomic_write_json(PLAYLIST_ART_FILE, amap, indent=2)
 
 
 def fetch_history_play_counts():
@@ -1505,11 +1525,7 @@ def load_hidden_map():
 
 
 def save_hidden_map(hmap):
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    tmp = HIDDEN_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(hmap, fh, indent=2)
-    os.replace(tmp, HIDDEN_FILE)
+    atomic_write_json(HIDDEN_FILE, hmap, indent=2)
 
 
 def playlist_hidden_key(provider, playlist_id):
@@ -1597,11 +1613,7 @@ def load_playlist_sort_map():
 
 
 def save_playlist_sort_map(smap):
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    tmp = PLAYLIST_SORT_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(smap, fh, indent=2)
-    os.replace(tmp, PLAYLIST_SORT_FILE)
+    atomic_write_json(PLAYLIST_SORT_FILE, smap, indent=2)
 
 
 def apply_playlist_sort(provider, items):
@@ -1699,11 +1711,7 @@ def load_hidden_playlists_map():
 
 
 def save_hidden_playlists_map(hmap):
-    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
-    tmp = HIDDEN_PLAYLISTS_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(hmap, fh, indent=2)
-    os.replace(tmp, HIDDEN_PLAYLISTS_FILE)
+    atomic_write_json(HIDDEN_PLAYLISTS_FILE, hmap, indent=2)
 
 
 def annotate_playlists_hidden(provider, items):
@@ -2072,8 +2080,7 @@ def clean_art_url(url):
     s = re.sub(r"[\x00-\x1f\x7f]", "", str(url or "")).strip()
     if not s or len(s) > 2048:
         return ""
-    low = s.lower()
-    if low.startswith("http://") or low.startswith("https://") or low.startswith("file://"):
+    if _art_cache().is_allowed_art_url(s):
         return s
     return ""
 
@@ -2613,12 +2620,8 @@ def save_cache(name, ttl, payload):
     if ttl <= 0:
         return
     try:
-        os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
         cpath = os.path.join(CACHE_DIR, f"{name}.json")
-        tmp = cpath + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh)
-        os.replace(tmp, cpath)
+        atomic_write_json(cpath, payload)
     except OSError:
         pass
 
@@ -2858,10 +2861,7 @@ def save_spotify_artist_cache(artist_map):
         if len(existing) > 40:
             keys = list(existing.keys())[-40:]
             existing = {k: existing[k] for k in keys}
-        tmp = cpath + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(existing, fh)
-        os.replace(tmp, cpath)
+        atomic_write_json(cpath, existing)
     except OSError:
         pass
 
@@ -2917,10 +2917,7 @@ def save_json_map_cache(filename, updates, max_keys=40):
         if len(existing) > max_keys:
             keys = list(existing.keys())[-max_keys:]
             existing = {k: existing[k] for k in keys}
-        tmp = cpath + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(existing, fh)
-        os.replace(tmp, cpath)
+        atomic_write_json(cpath, existing)
     except OSError:
         pass
 
@@ -3503,12 +3500,8 @@ def fetch_album_tracks(provider, album_id):
 
 def save_search_cache(provider, query, raw_items):
     try:
-        os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
         cpath = os.path.join(CACHE_DIR, "search-last.json")
-        tmp = cpath + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"provider": provider, "query": query, "items": raw_items[:80]}, fh)
-        os.replace(tmp, cpath)
+        atomic_write_json(cpath, {"provider": provider, "query": query, "items": raw_items[:80]})
     except OSError:
         pass
 
@@ -4235,9 +4228,18 @@ def main():
                 raise RuntimeError("usage: connect-ytmusic <cookies_from>")
             out = connect_ytmusic_browser(args[1])
         elif cmd == "connect-navidrome":
-            if len(args) < 4:
-                raise RuntimeError("usage: connect-navidrome <url> <user> <password>")
-            out = connect_navidrome_account(args[1], args[2], args[3])
+            if len(args) != 3:
+                raise RuntimeError("usage: connect-navidrome <url> <user> (password via stdin)")
+            raw_stdin = sys.stdin.readline(8192)
+            if not raw_stdin:
+                raise RuntimeError("Password must be provided via stdin")
+            try:
+                secret_obj = json.loads(raw_stdin)
+            except ValueError as exc:
+                raise RuntimeError("Invalid credentials payload on stdin") from exc
+            if not isinstance(secret_obj, dict) or not isinstance(secret_obj.get("password"), str):
+                raise RuntimeError("Password missing in stdin payload")
+            out = connect_navidrome_account(args[1], args[2], secret_obj["password"])
         elif cmd == "launch-setup":
             target = args[1] if len(args) >= 2 else "setup"
             out = launch_setup_wizard(target)

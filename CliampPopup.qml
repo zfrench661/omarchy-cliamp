@@ -10,7 +10,7 @@ KeyboardPanel {
   property var strings: null
   property string popupScale: "auto"
   property string tabStyle: "icons"
-  property bool showBarArtPref: true
+  property bool showBarArtPref: false
   property bool showBarVisualizerPref: true
   property bool scrollBarTitlePref: true
   property string barWidthPresetPref: "auto"
@@ -33,6 +33,36 @@ KeyboardPanel {
   }
 
   readonly property string ctlScript: urlToLocalPath(Qt.resolvedUrl("cliamp_ctl.py"))
+  readonly property string artScript: urlToLocalPath(Qt.resolvedUrl("art_cache.py"))
+
+  // Bounded local artwork cache mapping (remote/source URL -> verified file:// path in art cache)
+  property var resolvedArtMap: ({})
+  property var artRequestedMap: ({})
+  property var artPendingList: []
+  property string artFetchStdoutBuf: ""
+
+  function resolveArtUrl(rawUrl) {
+    var u = String(rawUrl || "").trim()
+    if (u === "") return ""
+    var map = popup.resolvedArtMap
+    if (map && map[u] !== undefined) return String(map[u] || "")
+    if (popup.visible && !popup.artRequestedMap[u]) {
+      popup.artRequestedMap[u] = true
+      popup.artPendingList.push(u)
+      artFetchDebounce.restart()
+    }
+    return ""
+  }
+
+  function flushArtFetchQueue() {
+    if (!popup.visible || artFetchProc.running || popup.artPendingList.length === 0) return
+    var batch = popup.artPendingList.splice(0, 40)
+    popup.artFetchStdoutBuf = ""
+    artFetchProc.payload = JSON.stringify({ urls: batch }) + "\n"
+    artFetchProc.stdinEnabled = true
+    artFetchProc.command = ["python3", "-I", popup.artScript, "fetch"]
+    artFetchProc.running = true
+  }
 
   // State from cliamp IPC
   property string playState: "stopped"
@@ -1126,7 +1156,7 @@ KeyboardPanel {
     }
     errorText = ""
     connectingService = true
-    runCtl("action", "connect-navidrome", ["connect-navidrome", u, un, pw])
+    runCtl("action", "connect-navidrome", ["connect-navidrome", u, un], JSON.stringify({ password: pw }) + "\n")
   }
 
   function launchSetupWizard(target, label) {
@@ -1403,10 +1433,11 @@ KeyboardPanel {
   property string runningTag: ""
   property string stdoutBuf: ""
 
-  function runCtl(kind, tag, args) {
+  function runCtl(kind, tag, args, stdinPayload) {
+    var payload = (stdinPayload !== undefined && stdinPayload !== null) ? String(stdinPayload) : ""
     if (ctlProc.running) {
       if (kind === "progress") return
-      pendingOp = { kind: kind, tag: tag, args: args }
+      pendingOp = { kind: kind, tag: tag, args: args, stdinPayload: payload }
       return
     }
     runningKind = kind
@@ -1414,6 +1445,9 @@ KeyboardPanel {
     stdoutBuf = ""
     if (kind === "snapshot" || kind === "action") loadingSnap = true
     else if (kind !== "progress" && kind !== "seek") loadingList = true
+    ctlProc.stdinPayload = payload
+    ctlProc.sendStdin = payload !== ""
+    ctlProc.stdinEnabled = ctlProc.sendStdin
     ctlProc.command = ["python3", "-I", ctlScript].concat(args)
     ctlProc.running = true
   }
@@ -2301,14 +2335,73 @@ KeyboardPanel {
       }
     }
 
+    Timer {
+      id: artFetchDebounce
+      interval: 40
+      repeat: false
+      onTriggered: popup.flushArtFetchQueue()
+    }
+
+    Process {
+      id: artFetchProc
+      property string payload: ""
+      running: false
+      onStarted: {
+        if (stdinEnabled) {
+          write(payload)
+          payload = ""
+          stdinEnabled = false
+        }
+      }
+      stdout: SplitParser {
+        splitMarker: "\n"
+        onRead: function(line) { popup.artFetchStdoutBuf += line }
+      }
+      onExited: {
+        payload = ""
+        stdinEnabled = false
+        var raw = popup.artFetchStdoutBuf.trim()
+        popup.artFetchStdoutBuf = ""
+        if (raw !== "") {
+          try {
+            var obj = JSON.parse(raw)
+            if (obj && obj.ok && obj.art && typeof obj.art === "object") {
+              var merged = Object.assign({}, popup.resolvedArtMap)
+              var keys = Object.keys(obj.art)
+              for (var i = 0; i < keys.length; i++) {
+                merged[keys[i]] = String(obj.art[keys[i]] || "")
+              }
+              popup.resolvedArtMap = merged
+            }
+          } catch (e) {}
+        }
+        if (popup.visible && popup.artPendingList.length > 0) {
+          artFetchDebounce.restart()
+        }
+      }
+    }
+
     Process {
       id: ctlProc
+      property string stdinPayload: ""
+      property bool sendStdin: false
       running: false
+      onStarted: {
+        if (sendStdin) {
+          write(stdinPayload)
+          stdinPayload = ""
+          sendStdin = false
+          stdinEnabled = false
+        }
+      }
       stdout: SplitParser {
         splitMarker: "\n"
         onRead: function(line) { popup.stdoutBuf += line }
       }
       onExited: {
+        stdinPayload = ""
+        sendStdin = false
+        stdinEnabled = false
         popup.loadingSnap = false
         popup.loadingList = false
         var raw = popup.stdoutBuf.trim()
@@ -2332,6 +2425,12 @@ KeyboardPanel {
                 popup.playlistsByProvider = ({})
                 popup.navArtists = null
                 popup.navAlbums = null
+                popup.resolvedArtMap = ({})
+                popup.artRequestedMap = ({})
+                popup.artPendingList = []
+                if (popup.owner && typeof popup.owner.clearBarArtCache === "function") {
+                  popup.owner.clearBarArtCache()
+                }
                 popup.showToast(popup.tr("toast.cacheCleared", "Playlist & artwork cache cleared"))
               } else if (kind === "ui-pref") {
                 // Saved via owner or fallback
@@ -2624,7 +2723,7 @@ KeyboardPanel {
         if (popup.pendingOp) {
           var next = popup.pendingOp
           popup.pendingOp = null
-          popup.runCtl(next.kind, next.tag, next.args)
+          popup.runCtl(next.kind, next.tag, next.args, next.stdinPayload || "")
         }
       }
     }
@@ -2684,7 +2783,7 @@ KeyboardPanel {
             width: Math.max(Commons.Style.space(58), Math.min(Commons.Style.space(96), popup.sc(78)))
             height: width
             anchors.verticalCenter: parent.verticalCenter
-            artUrl: popup.shownArtUrl
+            artUrl: popup.resolveArtUrl(popup.shownArtUrl)
             activeLoad: popup.visible
             cornerRadius: Math.min(Commons.Style.cornerRadius + 2, Commons.Style.space(10))
             fallbackBackground: popup.isPlaying
@@ -3809,7 +3908,7 @@ KeyboardPanel {
             width: visible ? Commons.Style.space(30) : 0
             height: Commons.Style.space(30)
             anchors.verticalCenter: parent.verticalCenter
-            artUrl: popup.drillAlbumArt
+            artUrl: popup.resolveArtUrl(popup.drillAlbumArt)
             activeLoad: popup.visible && visible
             cornerRadius: Commons.Style.space(6)
             fallbackIcon: "\u{F0025}"
@@ -6461,7 +6560,7 @@ KeyboardPanel {
                 AlbumArt {
                   anchors.fill: parent
                   visible: showRowArt
-                  artUrl: rowArtUrl
+                  artUrl: popup.resolveArtUrl(rowArtUrl)
                   activeLoad: popup.visible && showRowArt
                   cornerRadius: rowKind === "artist" ? width / 2 : Commons.Style.space(6)
                   fallbackBackground: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
@@ -6889,7 +6988,7 @@ KeyboardPanel {
 
                 AlbumArt {
                   anchors.fill: parent
-                  artUrl: listContainer.dragArtUrl
+                  artUrl: popup.resolveArtUrl(listContainer.dragArtUrl)
                   activeLoad: listContainer.dragActive
                   cornerRadius: Commons.Style.space(6)
                   fallbackBackground: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)

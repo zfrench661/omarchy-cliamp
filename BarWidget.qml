@@ -27,6 +27,10 @@ BarWidget {
   property var visState: ({ peaks: [] })
   property string visStdoutBuf: ""
   property var pendingVisArgs: null
+  property string cachedBarArtUrl: ""
+  property string requestedBarArtUrl: ""
+  property string pendingBarArtUrl: ""
+  property string barArtStdoutBuf: ""
 
   readonly property color barForeground: root.bar ? root.bar.barForeground : Commons.Color.foreground
   readonly property bool barVisibleOnScreen: root.visible
@@ -45,6 +49,7 @@ BarWidget {
 
   readonly property string eqScriptPath: urlToLocalPath(Qt.resolvedUrl("eq_stream.py"))
   readonly property string ctlScriptPath: urlToLocalPath(Qt.resolvedUrl("cliamp_ctl.py"))
+  readonly property string artScriptPath: urlToLocalPath(Qt.resolvedUrl("art_cache.py"))
 
   Commons.Translations {
     id: strings
@@ -171,7 +176,8 @@ BarWidget {
   readonly property string displayTrack: trackTitle + (trackArtist ? "  ·  " + trackArtist : "")
   readonly property bool showBarArt: (root.uiPrefs && root.uiPrefs.showBarArt !== undefined && root.uiPrefs.showBarArt !== null)
     ? !!root.uiPrefs.showBarArt
-    : (root.setting("showBarArt", true) !== false)
+    : (root.setting("showBarArt", false) === true)
+  readonly property bool barArtActive: root.barVisibleOnScreen && root.showBarArt && !root.vertical
   readonly property bool showBarVisualizer: !(root.uiPrefs && root.uiPrefs.showBarVisualizer === false)
   readonly property bool scrollBarTitle: !(root.uiPrefs && root.uiPrefs.scrollBarTitle === false)
   readonly property string barWidthPreset: (root.uiPrefs && root.uiPrefs.barWidthPreset)
@@ -215,6 +221,39 @@ BarWidget {
     visProc.command = ["python3", "-I", root.ctlScriptPath].concat(args)
     visProc.running = true
   }
+
+  function clearBarArtCache() {
+    root.cachedBarArtUrl = ""
+    root.requestedBarArtUrl = ""
+    root.pendingBarArtUrl = ""
+  }
+
+  function refreshBarArt() {
+    if (!root.barArtActive || root.trackArtUrl === "") {
+      root.cachedBarArtUrl = ""
+      root.requestedBarArtUrl = ""
+      root.pendingBarArtUrl = ""
+      return
+    }
+    var target = root.trackArtUrl
+    if (target === root.requestedBarArtUrl && (root.cachedBarArtUrl !== "" || barArtProc.running)) {
+      return
+    }
+    if (barArtProc.running) {
+      root.pendingBarArtUrl = target
+      return
+    }
+    root.requestedBarArtUrl = target
+    root.cachedBarArtUrl = ""
+    root.barArtStdoutBuf = ""
+    barArtProc.payload = JSON.stringify({ urls: [target] }) + "\n"
+    barArtProc.stdinEnabled = true
+    barArtProc.command = ["python3", "-I", root.artScriptPath, "fetch"]
+    barArtProc.running = true
+  }
+
+  onTrackArtUrlChanged: refreshBarArt()
+  onBarArtActiveChanged: refreshBarArt()
 
   function syncVisualizerFromPopup(name, list) {
     if (Array.isArray(list) && list.length > 0) root.visualizerPresets = list
@@ -273,7 +312,10 @@ BarWidget {
     root.requestEqPaint()
   }
 
-  Component.onCompleted: root.runVisCtl(["visualizers"])
+  Component.onCompleted: {
+    root.runVisCtl(["visualizers"])
+    root.refreshBarArt()
+  }
 
   Connections {
     target: Commons.Color
@@ -313,6 +355,45 @@ BarWidget {
         var nextArgs = root.pendingVisArgs
         root.pendingVisArgs = null
         root.runVisCtl(nextArgs)
+      }
+    }
+  }
+
+  Process {
+    id: barArtProc
+    property string payload: ""
+    running: false
+    onStarted: {
+      if (stdinEnabled) {
+        write(payload)
+        payload = ""
+        stdinEnabled = false
+      }
+    }
+    stdout: SplitParser {
+      splitMarker: "\n"
+      onRead: function(line) { root.barArtStdoutBuf += line }
+    }
+    onExited: {
+      payload = ""
+      stdinEnabled = false
+      var raw = root.barArtStdoutBuf.trim()
+      root.barArtStdoutBuf = ""
+      var reqUrl = root.requestedBarArtUrl
+      if (raw !== "" && root.barArtActive && reqUrl === root.trackArtUrl) {
+        try {
+          var obj = JSON.parse(raw)
+          if (obj && obj.ok && obj.art && typeof obj.art === "object") {
+            root.cachedBarArtUrl = String(obj.art[reqUrl] || "")
+          }
+        } catch (e) {}
+      }
+      if (root.pendingBarArtUrl !== "") {
+        var nextUrl = root.pendingBarArtUrl
+        root.pendingBarArtUrl = ""
+        if (root.barArtActive && nextUrl === root.trackArtUrl && nextUrl !== reqUrl) {
+          root.refreshBarArt()
+        }
       }
     }
   }
@@ -729,8 +810,8 @@ BarWidget {
         id: barArt
         width: barArtSlot.artSize
         height: barArtSlot.artSize
-        artUrl: root.trackArtUrl
-        activeLoad: root.barVisibleOnScreen && root.showBarArt && !root.vertical
+        artUrl: root.cachedBarArtUrl
+        activeLoad: root.barArtActive
         cornerRadius: Math.min(Commons.Style.space(5), Math.round(barArtSlot.artSize * 0.24))
         showFallback: false
         borderWidth: 1

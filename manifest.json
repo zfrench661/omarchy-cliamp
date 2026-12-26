@@ -18,7 +18,7 @@
     "defaultSection": "left",
     "defaults": {
       "maxTrackWidth": 220,
-      "showBarArt": true,
+      "showBarArt": false,
       "popupScale": "auto"
     },
     "schema": [
@@ -35,8 +35,8 @@
         "key": "showBarArt",
         "type": "boolean",
         "label": "Show album art in bar",
-        "description": "Display a compact album artwork thumbnail beside the track title in the horizontal bar.",
-        "defaultValue": true
+        "description": "Display a compact album artwork thumbnail beside the track title in the horizontal bar (opt-in; downloads player artwork via bounded HTTPS/configured-server cache).",
+        "defaultValue": false
       },
       {
         "key": "popupScale",
