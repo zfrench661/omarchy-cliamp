@@ -401,7 +401,7 @@ BarWidget {
   Process {
     id: eqProc
     running: root.barVisibleOnScreen && root.showBarVisualizer && root.visualizerPreset !== "None"
-    command: ["python3", "-u", root.eqScriptPath]
+    command: ["python3", "-I", "-u", root.eqScriptPath]
     stdout: SplitParser {
       onRead: function(line) { root.parseFrame(line) }
     }

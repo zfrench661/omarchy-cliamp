@@ -97,7 +97,17 @@ def main():
             sys.stdout.write(";".join(str(int(v)) for v in vals) + "\n")
             sys.stdout.flush()
     finally:
+        if proc.stdout:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
         proc.terminate()
+        try:
+            proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
 
 if __name__ == "__main__":

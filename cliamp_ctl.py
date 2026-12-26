@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -627,12 +628,43 @@ def connect_ytmusic_browser(cookies_from):
     return snap
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"Unexpected redirect ({code})", headers, fp)
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+
+
+def safe_url_error_reason(exc):
+    """Extract a concise network error reason without ever leaking query strings or auth tokens."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        return clean(str(reason or "connection error"), 80)
+    return clean(type(exc).__name__, 80)
+
+
 def connect_navidrome_account(url, user, password):
     raw_url = str(url or "").strip().rstrip("/")
     uname = str(user or "").strip()
     pwd = str(password or "")
-    parsed = urllib.parse.urlparse(raw_url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if not raw_url or len(raw_url) > 2048 or re.search(r"[\x00-\x1f\x7f]", raw_url):
+        raise RuntimeError("Enter a valid server URL (e.g. https://music.example.com)")
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+        _ = parsed.port
+    except ValueError as exc:
+        raise RuntimeError("Enter a valid server URL (e.g. https://music.example.com)") from exc
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
         raise RuntimeError("Enter a valid server URL (e.g. https://music.example.com)")
     if not uname:
         raise RuntimeError("Username cannot be empty")
@@ -653,7 +685,7 @@ def connect_navidrome_account(url, user, password):
     ping_url = f"{raw_url}/rest/ping.view?" + urllib.parse.urlencode(params)
     try:
         req = urllib.request.Request(ping_url, headers={"User-Agent": "omarchy-cliamp/1.2"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=8) as resp:
             raw = resp.read(32768).decode("utf-8", errors="replace")
         data = json.loads(raw)
         sub = data.get("subsonic-response") if isinstance(data, dict) else None
@@ -663,7 +695,7 @@ def connect_navidrome_account(url, user, password):
     except RuntimeError:
         raise
     except Exception as exc:
-        raise RuntimeError(f"Could not reach Navidrome server: {clean(exc, 90)}")
+        raise RuntimeError(f"Could not reach Navidrome server: {safe_url_error_reason(exc)}")
 
     upsert_toml_section(CLIAMP_CONFIG_FILE, "navidrome", {
         "url": raw_url,
@@ -695,7 +727,7 @@ def launch_setup_wizard(target):
         '"$@" ; rc=$?; echo ""; '
         'if [ "$rc" -eq 0 ]; then '
         'echo "Setup complete! Refreshing Cliamp..."; '
-        f'"{CLIAMP_BIN}" remote call app.quit >/dev/null 2>&1 || true; '
+        '"$1" remote call app.quit >/dev/null 2>&1 || true; '
         'else echo "Setup exited with code $rc."; fi; '
         'printf "Press Enter to close..."; read -r _'
     )
@@ -1802,8 +1834,11 @@ def navidrome_subsonic_call(endpoint, extra_params):
     params.update(extra_params or {})
     url = f"{base_url}/rest/{endpoint}.view?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": "omarchy-cliamp/1.3"})
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        raw = resp.read(1048576).decode("utf-8", errors="replace")
+    try:
+        with _NO_REDIRECT_OPENER.open(req, timeout=10) as resp:
+            raw = resp.read(1048576).decode("utf-8", errors="replace")
+    except Exception as exc:
+        raise RuntimeError(f"Navidrome request failed: {safe_url_error_reason(exc)}") from None
     data = json.loads(raw)
     sub = data.get("subsonic-response") if isinstance(data, dict) else None
     if not isinstance(sub, dict) or sub.get("status") != "ok":
@@ -2255,24 +2290,52 @@ def is_watchable_track(track_obj):
 
 
 def navidrome_origin_from_path(path):
+    """Return the configured Navidrome origin only when path matches the user's configured server."""
     try:
-        parsed = urllib.parse.urlparse(str(path or "").strip())
-        if parsed.scheme in ("http", "https") and parsed.netloc and "/rest/stream" in parsed.path:
-            return f"{parsed.scheme}://{parsed.netloc}/"
+        nav_origin = _art_cache().get_configured_navidrome_origin()
+        if not nav_origin:
+            return ""
+        nav_scheme, nav_host, nav_port, nav_base = nav_origin
+        parsed = urllib.parse.urlsplit(str(path or "").strip())
+        if parsed.username or parsed.password or "/rest/stream" not in (parsed.path or ""):
+            return ""
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port if parsed.port is not None else (443 if scheme == "https" else 80)
+        if scheme == nav_scheme and host == nav_host and port == nav_port:
+            default_port = 443 if nav_scheme == "https" else 80
+            host_fmt = f"[{nav_host}]" if ":" in nav_host else nav_host
+            netloc = host_fmt if nav_port == default_port else f"{host_fmt}:{nav_port}"
+            return f"{nav_scheme}://{netloc}{nav_base}/"
     except Exception:
         pass
     return ""
 
 
 def validate_external_url(url, allow_navidrome_origin=""):
-    try:
-        parsed = urllib.parse.urlparse(str(url or "").strip())
-    except Exception:
+    s = str(url or "").strip()
+    if not s or len(s) > 2048 or re.search(r"[\x00-\x1f\x7f]", s):
         return False
-    if parsed.scheme == "https" and parsed.netloc.lower() in SAFE_SOURCE_HOSTS:
+    try:
+        parsed = urllib.parse.urlsplit(s)
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if scheme == "https" and (port is None or port == 443) and host in SAFE_SOURCE_HOSTS:
         return True
-    if allow_navidrome_origin and str(url).startswith(allow_navidrome_origin) and parsed.scheme in ("http", "https"):
-        return True
+    if allow_navidrome_origin and scheme in ("http", "https"):
+        nav_origin = _art_cache().get_configured_navidrome_origin()
+        if nav_origin:
+            nav_scheme, nav_host, nav_port, _nav_base = nav_origin
+            eff_port = port if port is not None else (443 if scheme == "https" else 80)
+            if scheme == nav_scheme and host == nav_host and eff_port == nav_port:
+                return True
     return False
 
 
@@ -2885,7 +2948,7 @@ def itunes_get_json(endpoint, params, timeout=5):
         return {}
     url = f"https://itunes.apple.com/{endpoint}?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": "omarchy-cliamp/1.2"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
         raw = resp.read(262144)
     data = json.loads(raw.decode("utf-8", errors="replace"))
     return data if isinstance(data, dict) else {}

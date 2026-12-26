@@ -538,6 +538,41 @@ def _download_bounded(url, nav_origin, max_bytes=MAX_ART_BYTES, timeout=TOTAL_TI
     return b""
 
 
+def _read_safe_local_file(real_path, max_bytes=MAX_ART_BYTES):
+    """Open real_path with O_NOFOLLOW and verify regular file, owner, and size on the open fd."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(real_path, flags)
+    except OSError:
+        return b""
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return b""
+        if st.st_uid != os.getuid():
+            return b""
+        if st.st_size <= 0 or st.st_size > max_bytes:
+            return b""
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 32768)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                return b""
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return b""
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
 def fetch_art_to_cache(url, nav_origin=None):
     """Validate and fetch url into ART_CACHE_DIR, returning a file:// URL or ''."""
     s = str(url or "").strip()
@@ -560,24 +595,16 @@ def fetch_art_to_cache(url, nav_origin=None):
         except OSError:
             cache_real = ART_CACHE_DIR
         if _is_within_dir(real, cache_real) and CACHE_NAME_RE.match(os.path.basename(real)):
-            try:
-                with open(real, "rb") as fh:
-                    head = fh.read(16)
-                if detect_image_ext(head):
-                    return "file://" + real
-            except OSError:
-                return ""
+            data = _read_safe_local_file(real, max_bytes=MAX_ART_BYTES)
+            if detect_image_ext(data):
+                return "file://" + real
             return ""
         key = _cache_key("file://" + real)
         cached = _lookup_cached_file(key)
         if cached:
             return cached
-        try:
-            with open(real, "rb") as fh:
-                data = fh.read(MAX_ART_BYTES + 1)
-        except OSError:
-            return ""
-        if len(data) > MAX_ART_BYTES:
+        data = _read_safe_local_file(real, max_bytes=MAX_ART_BYTES)
+        if not data:
             return ""
         return _store_cached_bytes(key, data)
 
