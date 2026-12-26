@@ -17,6 +17,7 @@ import re
 import socket
 import ssl
 import stat
+import struct
 import sys
 import tempfile
 import time
@@ -29,6 +30,8 @@ ART_CACHE_DIR = os.path.join(HOME, ".cache", "omarchy", "cliamp-popup", "art")
 
 MAX_URL_LENGTH = 2048
 MAX_ART_BYTES = 2 * 1024 * 1024  # 2 MiB hard transfer cap per artwork image
+MAX_ART_DIM = 2048  # Max decoded width or height in pixels
+MAX_ART_PIXELS = 4 * 1024 * 1024  # Max decoded pixel count (~16 MiB RGBA ceiling)
 CONNECT_TIMEOUT = 4.0
 TOTAL_TIMEOUT = 6.0
 MAX_REDIRECTS = 3
@@ -107,6 +110,14 @@ def atomic_write_bytes(path, data, mode=0o600):
         raise
 
 
+_JPEG_SOF_MARKERS = frozenset({
+    0xC0, 0xC1, 0xC2, 0xC3,
+    0xC5, 0xC6, 0xC7,
+    0xC9, 0xCA, 0xCB,
+    0xCD, 0xCE, 0xCF,
+})
+
+
 def detect_image_ext(data):
     """Identify supported raster image formats strictly from magic bytes (rejects SVG/HTML/text)."""
     if not data or len(data) < 12:
@@ -120,6 +131,108 @@ def detect_image_ext(data):
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
     return ""
+
+
+def _parse_png_dims(data):
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    if struct.unpack(">I", data[8:12])[0] != 13 or data[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">II", data[16:24])
+
+
+def _parse_gif_dims(data):
+    if len(data) < 10 or data[:6] not in (b"GIF87a", b"GIF89a"):
+        return None
+    return struct.unpack("<HH", data[6:10])
+
+
+def _parse_webp_dims(data):
+    if len(data) < 20 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    chunk = data[12:16]
+    if chunk == b"VP8 ":
+        if len(data) < 30 or (data[20] & 1) != 0 or data[23:26] != b"\x9d\x01\x2a":
+            return None
+        w = struct.unpack("<H", data[26:28])[0] & 0x3FFF
+        h = struct.unpack("<H", data[28:30])[0] & 0x3FFF
+        return (w, h)
+    if chunk == b"VP8L":
+        if len(data) < 25 or data[20] != 0x2F:
+            return None
+        bits = struct.unpack("<I", data[21:25])[0]
+        w = (bits & 0x3FFF) + 1
+        h = ((bits >> 14) & 0x3FFF) + 1
+        return (w, h)
+    if chunk == b"VP8X":
+        if len(data) < 30:
+            return None
+        w = 1 + int.from_bytes(data[24:27], "little")
+        h = 1 + int.from_bytes(data[27:30], "little")
+        return (w, h)
+    return None
+
+
+def _parse_jpeg_dims(data):
+    n = len(data)
+    if n < 4 or data[0] != 0xFF or data[1] != 0xD8:
+        return None
+    pos = 2
+    dims = None
+    while pos < n:
+        if data[pos] != 0xFF:
+            return None
+        while pos < n and data[pos] == 0xFF:
+            pos += 1
+        if pos >= n:
+            break
+        marker = data[pos]
+        pos += 1
+        if marker in (0xD9, 0xDA):  # EOI or SOS
+            break
+        if marker in (0x00, 0x01) or (0xD0 <= marker <= 0xD8):
+            continue
+        if pos + 2 > n:
+            return None
+        seg_len = struct.unpack(">H", data[pos:pos + 2])[0]
+        if seg_len < 2 or pos + seg_len > n:
+            return None
+        if marker in _JPEG_SOF_MARKERS:
+            if seg_len < 7 or pos + 7 > n:
+                return None
+            h, w = struct.unpack(">HH", data[pos + 3:pos + 7])
+            if dims is None:
+                dims = (w, h)
+            else:
+                dims = (max(dims[0], w), max(dims[1], h))
+        pos += seg_len
+    return dims
+
+
+def validate_image_bytes(data, max_dim=MAX_ART_DIM, max_pixels=MAX_ART_PIXELS):
+    """Verify raster image format signature and bounded decoded pixel dimensions.
+
+    Returns (ext, (width, height)) if valid and within limits, or ("", None).
+    """
+    ext = detect_image_ext(data)
+    if not ext:
+        return ("", None)
+    if ext == "png":
+        dims = _parse_png_dims(data)
+    elif ext == "jpg":
+        dims = _parse_jpeg_dims(data)
+    elif ext == "gif":
+        dims = _parse_gif_dims(data)
+    elif ext == "webp":
+        dims = _parse_webp_dims(data)
+    else:
+        dims = None
+    if not dims:
+        return ("", None)
+    w, h = dims
+    if w < 1 or h < 1 or w > max_dim or h > max_dim or (w * h) > max_pixels:
+        return ("", None)
+    return (ext, (w, h))
 
 
 def _effective_port(scheme, port):
@@ -357,21 +470,25 @@ def _lookup_cached_file(key):
         return ""
     for ext in VALID_EXTS:
         cand = os.path.join(ART_CACHE_DIR, f"{key}.{ext}")
-        try:
-            st = os.stat(cand)
-        except OSError:
+        data = _read_safe_local_file(cand, max_bytes=MAX_ART_BYTES)
+        if not data:
             continue
-        if stat.S_ISREG(st.st_mode) and 0 < st.st_size <= MAX_ART_BYTES:
+        parsed_ext, _dims = validate_image_bytes(data)
+        if parsed_ext == ext:
             try:
                 os.utime(cand, None)
             except OSError:
                 pass
             return "file://" + cand
+        try:
+            os.remove(cand)
+        except OSError:
+            pass
     return ""
 
 
 def _store_cached_bytes(key, data):
-    ext = detect_image_ext(data)
+    ext, _dims = validate_image_bytes(data)
     if not ext:
         return ""
     os.makedirs(ART_CACHE_DIR, mode=0o700, exist_ok=True)
@@ -596,7 +713,8 @@ def fetch_art_to_cache(url, nav_origin=None):
             cache_real = ART_CACHE_DIR
         if _is_within_dir(real, cache_real) and CACHE_NAME_RE.match(os.path.basename(real)):
             data = _read_safe_local_file(real, max_bytes=MAX_ART_BYTES)
-            if detect_image_ext(data):
+            parsed_ext, _dims = validate_image_bytes(data)
+            if parsed_ext and real.endswith("." + parsed_ext):
                 return "file://" + real
             return ""
         key = _cache_key("file://" + real)

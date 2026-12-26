@@ -38,6 +38,7 @@ Item {
 
   readonly property string safeUrl: activeLoad ? sanitizeLocalCacheUrl(artUrl) : ""
   readonly property bool sized: width > 0 && height > 0
+  readonly property int maxDecodePx: 512
   readonly property bool ready: safeUrl !== "" && picture.status === Image.Ready
 
   // Fallback surface + icon shown while loading or when the track has no artwork
@@ -63,8 +64,8 @@ Item {
     anchors.fill: parent
     visible: false
     source: artRoot.sized ? artRoot.safeUrl : ""
-    sourceSize.width: artRoot.sized ? Math.max(1, Math.ceil(artRoot.width * Screen.devicePixelRatio)) : 0
-    sourceSize.height: artRoot.sized ? Math.max(1, Math.ceil(artRoot.height * Screen.devicePixelRatio)) : 0
+    sourceSize.width: artRoot.sized ? Math.min(artRoot.maxDecodePx, Math.max(1, Math.ceil(artRoot.width * Screen.devicePixelRatio))) : 0
+    sourceSize.height: artRoot.sized ? Math.min(artRoot.maxDecodePx, Math.max(1, Math.ceil(artRoot.height * Screen.devicePixelRatio))) : 0
     fillMode: Image.PreserveAspectCrop
     asynchronous: true
     cache: artRoot.cacheImage
