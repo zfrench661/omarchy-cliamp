@@ -19,13 +19,21 @@ An Omarchy shell bar widget (`omarchy-shell` / Quickshell) featuring a live Pipe
 - **Album & artist artwork everywhere** — prominent `78×78` album cover & interactive seek bar in the Now-Playing header, most-played song album artwork previews on playlists (auto-hydrated in the background), circular artist portraits on Navidrome, cover thumbnails in Queue & track lists, album cover in Album drill-down headers, and an optional compact thumbnail in the horizontal bar (falls back cleanly to themed icons when unavailable).
 - **Scrollable Cliamp popup switcher** with brand-icon tabs (mouse wheel, trackpad swipe, drag, and `<` / `>` arrow buttons), Queue / Spotify / Local / Navidrome (Artists / Albums / Playlists) / Radio / Podcasts / YT Music browsing, live search (including artist chronological discographies and unified Spotify / YouTube / RSS podcast shows & episodes), playlist creation/deletion/sorting/drag-reordering, non-destructive hide/unhide for tracks and playlists, full playlist/album playback context with a clean Queue tab, right-click Watch/Listen on source, in-popup Settings gear button, shuffle, repeat, and refresh.
 
-## Dependencies
+## Dependencies & Manual Setup
 
 - Omarchy 4.5 / 4.6+ (`omarchy-shell`)
-- `cliamp` (with remote IPC enabled)
+- [`cliamp`](https://github.com/bjarneo/cliamp) (with remote IPC enabled)
 - `python3` and `python-numpy`
 - `parec` (from `libpulse` / `pipewire-pulse`)
 - Optional: `~/.local/bin/cliamp-open` (falls back to `omarchy-launch-tui --title=cliamp cliamp`)
+
+Install the system dependencies on Arch / Omarchy before adding the plugin:
+
+```bash
+sudo pacman -S --needed python python-numpy libpulse
+```
+
+Then install `cliamp` (see the [cliamp repository](https://github.com/bjarneo/cliamp) for installation instructions) and ensure remote IPC is enabled in `~/.config/cliamp/config.toml`.
 
 ## Installation
 
@@ -84,8 +92,10 @@ omarchy bar put io.github.zfrench661.cliamp --section left
 If installed via `omarchy plugin add`:
 
 ```bash
-omarchy plugin update io.github.zfrench661.cliamp
+omarchy plugin update io.github.zfrench661.cliamp --yes
 ```
+
+*(Omit `--yes` to inspect the full git diff before confirming; press `q` if the diff opens in a pager.)*
 
 If UI changes do not appear immediately after updating (due to Qt QML caching), restart the shell:
 

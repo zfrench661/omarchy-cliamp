@@ -196,9 +196,11 @@ BarWidget {
     if (!k) return
     var nextVal = value
     if (k === "theme") nextVal = root.resolveThemeId(value, root.themesMap)
-    var next = Object.assign({}, root.uiPrefs || {})
-    next[k] = nextVal
-    root.uiPrefs = next
+    if (k !== "hotkeyEnabled" && k !== "hotkey") {
+      var next = Object.assign({}, root.uiPrefs || {})
+      next[k] = nextVal
+      root.uiPrefs = next
+    }
     if (k === "popupScale") root.savedPopupScale = String(nextVal || "")
     if (k === "theme") root.savedTheme = String(nextVal || "")
     var wireVal = (typeof nextVal === "boolean") ? (nextVal ? "true" : "false") : String(nextVal)
@@ -439,7 +441,7 @@ BarWidget {
       if (event.name === "configreloaded" && root.hotkeyEnabled) {
         root.runVisCtl(["sync-hotkey"])
       } else if (event.name === "monitoradded" || event.name === "monitorremoved") {
-        root.runVisCtl(["sync-hotkey"])
+        root.runVisCtl(["main-monitor"])
       }
     }
   }
@@ -475,6 +477,16 @@ BarWidget {
             }
             if (obj.mainMonitor && String(obj.mainMonitor) !== "") {
               root.mainMonitorName = String(obj.mainMonitor)
+            }
+            if (obj.hotkeyConflict && String(obj.hotkeyConflict) !== "") {
+              cliampPopup.showHotkeyNotice(String(obj.hotkeyConflict), true)
+            }
+          } else if (obj && obj.ok === false) {
+            if (obj.uiPrefs && typeof obj.uiPrefs === "object") {
+              root.uiPrefs = obj.uiPrefs
+            }
+            if (obj.error && String(obj.error) !== "") {
+              cliampPopup.showHotkeyNotice(String(obj.error), true)
             }
           }
         } catch (e) {}

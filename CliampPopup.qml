@@ -102,10 +102,17 @@ KeyboardPanel {
     if (event.modifiers & Qt.ShiftModifier) mods.push("SHIFT")
     var combo = mods.concat([keyName]).join(" + ")
     popup.recordingHotkey = false
+    popup.errorText = ""
     popup.updateUiPref("hotkey", combo)
-    popup.showToast(combo)
     event.accepted = true
     return true
+  }
+
+  function showHotkeyNotice(msg, isError) {
+    var text = String(msg || "").trim()
+    if (text === "") return
+    if (isError) popup.errorText = text
+    popup.showToast(text)
   }
   property string themeId: "default"
   property var themesMap: ({})

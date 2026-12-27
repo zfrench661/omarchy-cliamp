@@ -94,7 +94,18 @@ DEFAULT_HOTKEY = "SUPER + SHIFT + M"
 ALLOWED_HOTKEY_MODS = ("SUPER", "CTRL", "ALT", "SHIFT")
 HOTKEY_KEY_RE = re.compile(r"^[A-Za-z0-9_]{1,24}$")
 HOTKEY_TOGGLE_CMD = "omarchy-shell -q shell toggle io.github.zfrench661.cliamp"
+HOTKEY_DESCRIPTION = "Toggle Cliamp [io.github.zfrench661.cliamp]"
+HOTKEY_MOD_MASKS = {
+    "SHIFT": 1,
+    "CTRL": 4,
+    "ALT": 8,
+    "SUPER": 64,
+}
 SHELL_CONFIG_FILE = os.path.join(HOME, ".config", "omarchy", "shell.json")
+
+
+class HotkeyConflictError(RuntimeError):
+    """Raised when a requested Hyprland shortcut is already bound by another action."""
 
 
 def detect_main_monitor() -> str:
@@ -191,6 +202,96 @@ def normalize_hotkey(raw_value: object, strict: bool = False) -> str:
     return " + ".join(ordered_mods + [key])
 
 
+def _parse_hotkey_parts(combo: str) -> tuple[int, str]:
+    clean_combo = normalize_hotkey(combo, strict=True)
+    parts = [p.strip() for p in clean_combo.split("+") if p.strip()]
+    mask = 0
+    for mod in parts[:-1]:
+        mask |= HOTKEY_MOD_MASKS.get(mod, 0)
+    return mask, parts[-1]
+
+
+def query_hypr_binds() -> list[dict] | None:
+    """Return active Hyprland bindings from `hyprctl binds -j`, or None on failure (fail-closed)."""
+    hyprctl = find_executable_path(("hyprctl",))
+    if not hyprctl:
+        return None
+    try:
+        raw = subprocess.check_output(
+            [hyprctl, "binds", "-j"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=2,
+        )
+        parsed = json.loads(raw)
+        if not isinstance(parsed, list):
+            return None
+        return [b for b in parsed if isinstance(b, dict)]
+    except Exception:
+        return None
+
+
+def _is_plugin_owned_bind(bind: dict) -> bool:
+    if not isinstance(bind, dict):
+        return False
+    desc = str(bind.get("description") or "").strip()
+    if desc != HOTKEY_DESCRIPTION:
+        return False
+    disp = str(bind.get("dispatcher") or "").strip()
+    arg = str(bind.get("arg") or "").strip()
+    return disp == "HL.Dispatcher(exec_cmd)" or HOTKEY_TOGGLE_CMD in arg
+
+
+def _describe_bind(bind: dict) -> str:
+    desc = str(bind.get("description") or "").strip()
+    if desc:
+        return desc
+    disp = str(bind.get("dispatcher") or "").strip()
+    arg = str(bind.get("arg") or "").strip()
+    if disp and arg:
+        return f"{disp} ({arg})"
+    return disp or "another action"
+
+
+def find_hotkey_bindings(combo: str, binds: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Return (plugin_owned, foreign) global bindings matching `combo`."""
+    target_mask, target_key = _parse_hotkey_parts(combo)
+    target_key_lower = target_key.lower()
+    owned: list[dict] = []
+    foreign: list[dict] = []
+    for b in binds:
+        if b.get("mouse") is True:
+            continue
+        submap = str(b.get("submap") or "").strip()
+        universal = b.get("submap_universal") in (True, "true", "True")
+        if submap != "" and not universal:
+            continue
+        bkey = str(b.get("key") or "").strip()
+        if not bkey or bkey.lower() != target_key_lower:
+            continue
+        try:
+            bmask = int(b.get("modmask") or 0)
+        except (TypeError, ValueError):
+            continue
+        if bmask != target_mask:
+            continue
+        if _is_plugin_owned_bind(b):
+            owned.append(b)
+        else:
+            foreign.append(b)
+    return owned, foreign
+
+
+def _unbind_if_plugin_owned(combo: str, binds: list[dict]) -> bool:
+    """Remove `combo` only if Hyprland's active binding on it is still exclusively owned by this plugin."""
+    if not combo:
+        return False
+    owned, foreign = find_hotkey_bindings(combo, binds)
+    if not owned or foreign:
+        return False
+    return _run_hypr_eval(f'hl.unbind("{combo}")')
+
+
 def _run_hypr_eval(lua_code: str) -> bool:
     hyprctl = find_executable_path(("hyprctl",))
     if not hyprctl:
@@ -208,18 +309,35 @@ def _run_hypr_eval(lua_code: str) -> bool:
         return False
 
 
-def apply_hypr_hotkey(enabled: bool, hotkey: str, prev_bound: str = "") -> str:
-    """Apply or remove the plugin's runtime Hyprland keybinding safely."""
+def apply_hypr_hotkey(enabled: bool, hotkey: str, prev_bound: str = "", strict: bool = False) -> str:
+    """Apply or remove the plugin's runtime Hyprland keybinding without displacing other bindings."""
     clean_prev = normalize_hotkey(prev_bound, strict=False) if prev_bound else ""
-    clean_new = normalize_hotkey(hotkey, strict=False)
-    if clean_prev and (not enabled or clean_prev != clean_new):
-        _run_hypr_eval(f'hl.unbind("{clean_prev}")')
-    if not enabled:
+    clean_new = normalize_hotkey(hotkey, strict=strict)
+    binds = query_hypr_binds()
+    if binds is None:
+        if enabled and strict:
+            raise RuntimeError("Unable to inspect active Hyprland bindings")
         return ""
+
+    if not enabled:
+        if clean_prev:
+            _unbind_if_plugin_owned(clean_prev, binds)
+        return ""
+
+    owned_new, foreign_new = find_hotkey_bindings(clean_new, binds)
+    if foreign_new:
+        occupant = _describe_bind(foreign_new[0])
+        raise HotkeyConflictError(f"Shortcut {clean_new} is already in use by {occupant}")
+
+    if clean_prev and clean_prev != clean_new:
+        _unbind_if_plugin_owned(clean_prev, binds)
+
+    if owned_new:
+        return clean_new
+
     lua = (
-        f'hl.unbind("{clean_new}"); '
         f'hl.bind("{clean_new}", hl.dsp.exec_cmd("{HOTKEY_TOGGLE_CMD}"), '
-        f'{{ description = "Toggle Cliamp" }})'
+        f'{{ description = "{HOTKEY_DESCRIPTION}" }})'
     )
     return clean_new if _run_hypr_eval(lua) else ""
 PODCASTS_FILE = os.path.join(STATE_DIR, "cliamp-podcasts.json")
@@ -1159,14 +1277,43 @@ def save_ui_pref(key, raw_value):
     elif k == "hotkeyEnabled":
         enabled = parse_bool_arg(raw_value)
         prev_bound = prefs.get("boundHotkey", "")
-        prefs["hotkeyEnabled"] = enabled
-        prefs["boundHotkey"] = apply_hypr_hotkey(enabled, prefs["hotkey"], prev_bound)
+        if enabled:
+            try:
+                bound = apply_hypr_hotkey(True, prefs["hotkey"], prev_bound, strict=True)
+            except (HotkeyConflictError, RuntimeError) as exc:
+                return {"ok": False, "error": str(exc), "uiPrefs": prefs, "popupScale": prefs["popupScale"]}
+            if not bound:
+                return {"ok": False, "error": f"Could not bind shortcut {prefs['hotkey']}", "uiPrefs": prefs, "popupScale": prefs["popupScale"]}
+            prefs["hotkeyEnabled"] = True
+            prefs["boundHotkey"] = bound
+        else:
+            prefs["hotkeyEnabled"] = False
+            prefs["boundHotkey"] = apply_hypr_hotkey(False, prefs["hotkey"], prev_bound, strict=False)
     elif k == "hotkey":
         new_hk = normalize_hotkey(raw_value, strict=True)
         prev_bound = prefs.get("boundHotkey", "")
-        prefs["hotkey"] = new_hk
+        binds = query_hypr_binds()
+        if binds is not None:
+            _owned, foreign = find_hotkey_bindings(new_hk, binds)
+            if foreign:
+                occupant = _describe_bind(foreign[0])
+                return {
+                    "ok": False,
+                    "error": f"Shortcut {new_hk} is already in use by {occupant}",
+                    "uiPrefs": prefs,
+                    "popupScale": prefs["popupScale"],
+                }
         if prefs.get("hotkeyEnabled"):
-            prefs["boundHotkey"] = apply_hypr_hotkey(True, new_hk, prev_bound)
+            try:
+                bound = apply_hypr_hotkey(True, new_hk, prev_bound, strict=True)
+            except (HotkeyConflictError, RuntimeError) as exc:
+                return {"ok": False, "error": str(exc), "uiPrefs": prefs, "popupScale": prefs["popupScale"]}
+            if not bound:
+                return {"ok": False, "error": f"Could not bind shortcut {new_hk}", "uiPrefs": prefs, "popupScale": prefs["popupScale"]}
+            prefs["hotkey"] = new_hk
+            prefs["boundHotkey"] = bound
+        else:
+            prefs["hotkey"] = new_hk
     else:
         raise RuntimeError(f"Unsupported preference key: {key}")
 
@@ -1177,13 +1324,25 @@ def save_ui_pref(key, raw_value):
 
 def sync_saved_hotkey():
     prefs = load_ui_prefs()
+    conflict = ""
     if prefs.get("hotkeyEnabled"):
-        bound = apply_hypr_hotkey(True, prefs["hotkey"], prefs.get("boundHotkey", ""))
-        if bound != prefs.get("boundHotkey", ""):
-            prefs["boundHotkey"] = bound
+        try:
+            bound = apply_hypr_hotkey(True, prefs["hotkey"], prefs.get("boundHotkey", ""), strict=False)
+            if bound != prefs.get("boundHotkey", ""):
+                prefs["boundHotkey"] = bound
+                to_write = {pk: pv for pk, pv in prefs.items() if pv is not None and pv != ""}
+                atomic_write_json(UI_PREFS_FILE, to_write, indent=2)
+        except HotkeyConflictError as exc:
+            # Never replace a binding owned by Hyprland/user after reload; disable cleanly instead.
+            conflict = str(exc)
+            prefs["hotkeyEnabled"] = False
+            prefs["boundHotkey"] = ""
             to_write = {pk: pv for pk, pv in prefs.items() if pv is not None and pv != ""}
             atomic_write_json(UI_PREFS_FILE, to_write, indent=2)
-    return {"ok": True, "uiPrefs": prefs, "mainMonitor": detect_main_monitor()}
+    out = {"ok": True, "uiPrefs": prefs, "mainMonitor": detect_main_monitor()}
+    if conflict:
+        out["hotkeyConflict"] = conflict
+    return out
 
 
 def load_popup_scale():
@@ -4928,16 +5087,22 @@ def main():
             out = build_snapshot()
         elif cmd == "visualizers":
             active, names = fetch_visualizers()
-            prefs = load_ui_prefs()
-            if prefs.get("hotkeyEnabled"):
-                bound = apply_hypr_hotkey(True, prefs["hotkey"], prefs.get("boundHotkey", ""))
-                if bound != prefs.get("boundHotkey", ""):
-                    prefs["boundHotkey"] = bound
-                    to_write = {pk: pv for pk, pv in prefs.items() if pv is not None and pv != ""}
-                    atomic_write_json(UI_PREFS_FILE, to_write, indent=2)
-            out = {"ok": True, "visualizer": active, "visualizers": names, "popupScale": prefs.get("popupScale", ""), "uiPrefs": prefs, "mainMonitor": detect_main_monitor()}
+            sync_res = sync_saved_hotkey()
+            prefs = sync_res.get("uiPrefs", load_ui_prefs())
+            out = {
+                "ok": True,
+                "visualizer": active,
+                "visualizers": names,
+                "popupScale": prefs.get("popupScale", ""),
+                "uiPrefs": prefs,
+                "mainMonitor": sync_res.get("mainMonitor", ""),
+            }
+            if sync_res.get("hotkeyConflict"):
+                out["hotkeyConflict"] = sync_res["hotkeyConflict"]
         elif cmd == "sync-hotkey":
             out = sync_saved_hotkey()
+        elif cmd == "main-monitor":
+            out = {"ok": True, "mainMonitor": detect_main_monitor()}
         elif cmd == "set-popup-scale":
             if len(args) < 2:
                 raise RuntimeError("usage: set-popup-scale <auto|compact|normal|large>")
